@@ -1,9 +1,20 @@
 import { AnimationAction, AnimationClip, AnimationMixer } from "three";
 import { Component, Entity } from "../core";
 import ThreeObject3DComponent from "./three-object3D.component";
+import TransitionMixer from "./TransitionMixer";
 
 export default class ThreeAnimationComponent extends Component {
-    #mixer?: AnimationMixer;
+    #mixer?: TransitionMixer;
+
+    /** When positive, crossfade in both directions instead of only fading out. */
+    public crossfadeSeconds = 0;
+
+    /** On these edges, ease from the displayed pose instead of advancing it. */
+    public poseReleases: readonly {
+        from: string;
+        to: string;
+        seconds: number;
+    }[] = [];
 
     #clips?: AnimationClip[];
 
@@ -45,7 +56,7 @@ export default class ThreeAnimationComponent extends Component {
                 ? firstChild
                 : object3D;
 
-        this.#mixer = new AnimationMixer(animatedRoot);
+        this.#mixer = new TransitionMixer(animatedRoot);
         this.#clips = animatedRoot.animations;
         this.#clips.forEach((clip) => {
             const action = this.#mixer?.clipAction(clip);
@@ -87,19 +98,7 @@ export default class ThreeAnimationComponent extends Component {
             return;
         }
 
-        const previous = this.#currentAnimations ?? [];
-
-        actions.forEach((action) => {
-            action.reset();
-            action.time = startAt;
-            action.setEffectiveTimeScale(1);
-            action.setEffectiveWeight(1);
-            action.play();
-        });
-
-        previous.forEach((action) => action.fadeOut(0.2));
-
-        this.#currentAnimations = actions;
+        this.#playActions(actions, startAt, 0.2);
     }
 
     public playAnimationLayers(
@@ -150,7 +149,32 @@ export default class ThreeAnimationComponent extends Component {
             return;
         }
 
+        this.#playActions(actions, startAt, 0.1);
+    }
+
+    #playActions(
+        actions: AnimationAction[],
+        startAt: number,
+        outgoingFade: number
+    ): void {
         const previous = this.#currentAnimations ?? [];
+        this.#currentAnimations = actions;
+        const release = this.poseReleases.find(
+            (edge) =>
+                edge.from === previous[0]?.getClip().name &&
+                edge.to === actions[0]?.getClip().name
+        );
+        const duration = release?.seconds ?? this.crossfadeSeconds;
+        if (previous.length && duration > 0) {
+            this.#mixer!.transitionTo(
+                previous,
+                actions,
+                startAt,
+                duration,
+                !!release
+            );
+            return;
+        }
         actions.forEach((action) => {
             action.reset();
             action.time = startAt;
@@ -158,12 +182,13 @@ export default class ThreeAnimationComponent extends Component {
             action.setEffectiveWeight(1);
             action.play();
         });
-        previous.forEach((action) => action.fadeOut(0.1));
-        this.#currentAnimations = actions;
+        previous.forEach((action) => action.fadeOut(outgoingFade));
     }
 
     public stopAnimation() {
+        this.#mixer?.stopTransition();
         this.#currentAnimations?.forEach((action) => action.stop());
+        this.#currentAnimations = undefined;
     }
 
     public get currentAnimation(): AnimationAction[] | undefined {
@@ -179,6 +204,9 @@ export default class ThreeAnimationComponent extends Component {
     }
 
     public clone(): Component {
-        return new ThreeAnimationComponent();
+        const copy = new ThreeAnimationComponent();
+        copy.crossfadeSeconds = this.crossfadeSeconds;
+        copy.poseReleases = this.poseReleases;
+        return copy;
     }
 }
