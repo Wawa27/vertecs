@@ -124,7 +124,8 @@ export default class ThreeSystem extends System<
             throw new Error("ThreeMesh not found on eligible entity");
         }
 
-        this.#scene.add(threeMesh?.object3D);
+        threeMesh.lastAppliedWorldRevision = undefined;
+        this.#scene.add(threeMesh.object3D);
     }
 
     public onEntityNoLongerEligible(
@@ -151,11 +152,6 @@ export default class ThreeSystem extends System<
 
         for (let i = 0; i < components.length; i++) {
             const [transform, threeMesh] = components[i];
-
-            // TODO: Check how to ignore entities that have a camera
-            const [x, y, z] = transform.getWorldPosition();
-            const [qx, qy, qz, qw] = transform.getWorldRotation();
-            const [sx, sy, sz] = transform.getWorldScale();
 
             if (threeMesh instanceof ThreeInstancedMeshComponent) {
                 for (
@@ -186,13 +182,20 @@ export default class ThreeSystem extends System<
                     }
                 }
             } else {
-                const { object3D } = threeMesh;
+                const revision = transform.worldRevision;
+                if (threeMesh.lastAppliedWorldRevision !== revision) {
+                    const { object3D } = threeMesh;
+                    const [x, y, z] = transform.getWorldPosition();
+                    const [qx, qy, qz, qw] = transform.getWorldRotation();
+                    const [sx, sy, sz] = transform.getWorldScale();
 
-                object3D.position.set(x, y, z);
-                object3D.quaternion.set(qx, qy, qz, qw);
-                object3D.scale.set(sx, sy, sz);
+                    object3D.position.set(x, y, z);
+                    object3D.quaternion.set(qx, qy, qz, qw);
+                    object3D.scale.set(sx, sy, sz);
 
-                object3D.updateMatrix();
+                    object3D.updateMatrix();
+                    threeMesh.lastAppliedWorldRevision = revision;
+                }
             }
         }
 

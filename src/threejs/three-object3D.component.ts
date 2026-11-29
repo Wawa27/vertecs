@@ -7,6 +7,8 @@ export default class ThreeObject3DComponent extends Component {
 
     #object3D: Object3D;
 
+    public lastAppliedWorldRevision?: number;
+
     public constructor(object3D: Object3D, id?: string) {
         super(id);
 
@@ -20,6 +22,7 @@ export default class ThreeObject3DComponent extends Component {
 
     public set object3D(value: Object3D) {
         this.#object3D = value;
+        this.lastAppliedWorldRevision = undefined;
     }
 
     public get isVisible(): boolean {

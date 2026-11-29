@@ -1,8 +1,8 @@
 /**
  * A transform represents a position, rotation and a scale, it may have a parent Transform,
  *
- * Global position, rotation and scale are only updated when dirty and queried,
- * parents are updated from the current transform up to the root transform.
+ * World position, rotation and scale are refreshed on query when the local
+ * transform or an ancestor changes. Ancestors are resolved first.
  */
 import {
     mat4,
@@ -16,7 +16,29 @@ import {
 } from "ts-gl-matrix";
 import { Component, Entity } from "../core";
 
+function sameLocalValues(
+    current: ArrayLike<number>,
+    previous: ArrayLike<number>
+): boolean {
+    for (let i = 0; i < previous.length; i++) {
+        if (!Object.is(current[i], previous[i])) return false;
+    }
+    return true;
+}
+
 export default class Transform extends Component {
+    // Globally ordered so descendants can detect more recent ancestor updates.
+    static #nextWorldRevision = 0;
+
+    #worldRevision = 0;
+
+    // Public local vectors can be edited in place without setting dirty.
+    readonly #lastPosition = Vec3.create();
+
+    readonly #lastRotation = Quat.create();
+
+    readonly #lastScaling = Vec3.create();
+
     /**
      * The result of the post-multiplication of all the parents of this transform
      * This matrix is only updated when queried and dirty
@@ -64,7 +86,18 @@ export default class Transform extends Component {
      * The parent transform
      * @private
      */
-    parent?: Transform;
+    #parent?: Transform;
+
+    public get parent(): Transform | undefined {
+        return this.#parent;
+    }
+
+    public set parent(value: Transform | undefined) {
+        if (this.#parent !== value) {
+            this.#parent = value;
+            this.dirty = true;
+        }
+    }
 
     #worldPosition: Vec3;
 
@@ -118,26 +151,24 @@ export default class Transform extends Component {
 
     /**
      * Remove this transform's parent
-     * @param entity The entity this transform was attached to
      */
-    public onRemovedFromEntity(entity: Entity): void {
-        this.parent = undefined;
+    public onRemovedFromEntity(): void {
+        this.setNewParent(undefined);
     }
 
     /**
      * Called whenever the attached entity parent change
      * @param parent The new parent entity
      */
-    public onEntityNewParent(parent: Entity): void {
+    public onEntityNewParent(parent?: Entity): void {
         this.setNewParent(parent);
     }
 
-    private setNewParent(parent: Entity): void {
-        if (!parent.getComponent(Transform)) {
+    private setNewParent(parent?: Entity): void {
+        if (parent && !parent.getComponent(Transform)) {
             parent.addComponent(new Transform());
         }
-        this.parent = parent.getComponent(Transform);
-        this.dirty = true;
+        this.parent = parent?.getComponent(Transform);
     }
 
     public onDestroyed(): void {}
@@ -252,25 +283,39 @@ export default class Transform extends Component {
 
     /**
      * Updates the model to world matrix of this transform and returns it
-     * It update all the parents until no one is dirty
+     * Resolve ancestors first so a clean local transform can detect their changes.
      */
     public updateModelToWorldMatrix(): Mat4 {
-        if (!this.dirty && !this.parent?.dirty) {
+        const parent = this.#parent;
+        const parentMatrix = parent?.updateModelToWorldMatrix();
+        const parentRevision = parent ? parent.#worldRevision : 0;
+        const localChanged =
+            this.#worldRevision === 0 ||
+            !sameLocalValues(this.position, this.#lastPosition) ||
+            !sameLocalValues(this.rotation, this.#lastRotation) ||
+            !sameLocalValues(this.scaling, this.#lastScaling);
+        if (
+            !localChanged &&
+            !this.dirty &&
+            parentRevision <= this.#worldRevision
+        ) {
             return this.modelToWorldMatrix;
         }
 
-        // Update the model matrix
-        Mat4.fromRotationTranslationScale(
-            this.modelMatrix,
-            this.rotation,
-            this.position,
-            this.scaling
-        );
+        if (localChanged) {
+            Mat4.fromRotationTranslationScale(
+                this.modelMatrix,
+                this.rotation,
+                this.position,
+                this.scaling
+            );
+            Vec3.copy(this.#lastPosition, this.position);
+            Quat.copy(this.#lastRotation, this.rotation);
+            Vec3.copy(this.#lastScaling, this.scaling);
+        }
 
         // If the object has a parent, multiply its matrix with the parent's
-        if (this.parent) {
-            const parentMatrix = this.parent.updateModelToWorldMatrix();
-
+        if (parentMatrix) {
             Mat4.mul(this.modelToWorldMatrix, parentMatrix, this.modelMatrix);
         } else {
             Mat4.copy(this.modelToWorldMatrix, this.modelMatrix);
@@ -279,8 +324,15 @@ export default class Transform extends Component {
         Mat4.getTranslation(this.#worldPosition, this.modelToWorldMatrix);
         Mat4.getRotation(this.#worldRotation, this.modelToWorldMatrix);
         Mat4.getScaling(this.#worldScale, this.modelToWorldMatrix);
+        this.dirty = false;
+        this.#worldRevision = ++Transform.#nextWorldRevision;
 
         return this.modelToWorldMatrix;
+    }
+
+    public get worldRevision(): number {
+        this.updateModelToWorldMatrix();
+        return this.#worldRevision;
     }
 
     public getWorldToModelMatrix(): Mat4Like {
@@ -291,9 +343,7 @@ export default class Transform extends Component {
     }
 
     public getWorldPosition(): Vec3 {
-        if (this.dirty) {
-            this.updateModelToWorldMatrix();
-        }
+        this.updateModelToWorldMatrix();
         return this.#worldPosition;
     }
 
@@ -301,9 +351,7 @@ export default class Transform extends Component {
      * Get the world scale of this transform
      */
     public getWorldScale(): Vec3 {
-        if (this.dirty) {
-            this.updateModelToWorldMatrix();
-        }
+        this.updateModelToWorldMatrix();
         return this.#worldScale;
     }
 
@@ -311,9 +359,7 @@ export default class Transform extends Component {
      * Get the world rotation of this transform
      */
     public getWorldRotation(): Quat {
-        if (this.dirty) {
-            this.updateModelToWorldMatrix();
-        }
+        this.updateModelToWorldMatrix();
         return this.#worldRotation;
     }
 
