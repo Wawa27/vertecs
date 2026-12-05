@@ -5,6 +5,7 @@ import {
     Entity,
     IsNetworked,
     NetworkTransform,
+    PrefabManager,
     SetupCommand,
     Transform,
 } from "../../src";
@@ -151,6 +152,76 @@ describe("client snapshot revisions", () => {
             );
             expect(JSON.parse(webSocket.sent.at(-1)!).revision).to.equal(0);
         } finally {
+            Object.assign(globalThis, { WebSocket: originalWebSocket });
+            FakeBrowserWebSocket.instance = undefined;
+        }
+    });
+
+    it("discards queued snapshots without owning the application world", async () => {
+        const originalWebSocket = globalThis.WebSocket;
+        Object.assign(globalThis, { WebSocket: FakeBrowserWebSocket });
+        const manager = new EcsManager();
+        const system = new RevisionClientNetworkSystem();
+        const prefabName = "client-session-replica-spec";
+        PrefabManager.set(
+            prefabName,
+            new Entity({ components: [new Transform([3, 0, 0])] })
+        );
+        const local = manager.createEntity({
+            id: "local",
+            components: [new IsNetworked()],
+        });
+        function snapshot(revision: number, ...ids: string[]): NetworkSnapshot {
+            const result = new NetworkSnapshot();
+            result.revision = revision;
+            ids.forEach((id) => {
+                result.entities.set(
+                    id,
+                    new SerializedNetworkEntity(
+                        id,
+                        new Map(),
+                        false,
+                        [],
+                        id === local.id ? undefined : prefabName
+                    )
+                );
+            });
+            return result;
+        }
+        try {
+            await manager.addSystem(system);
+            const socket = FakeBrowserWebSocket.instance!;
+            socket.open();
+            socket.receive(snapshot(1, "replica", local.id));
+            system.loop([], []);
+            const replica = Entity.findById(manager, "replica");
+            expect(
+                replica?.getComponent(Transform)?.getWorldPosition()[0]
+            ).to.equal(3);
+            socket.receive(snapshot(2, "queued"));
+            socket.close();
+            socket.receive(snapshot(2, "late"));
+            system.loop([], []);
+            expect(manager.entities.map((entity) => entity.id)).to.have.members(
+                [local.id, "replica"]
+            );
+
+            await system.start(manager);
+            const nextSocket = FakeBrowserWebSocket.instance!;
+            nextSocket.open();
+            socket.close(); // Late event from the previous socket must not close this session.
+            nextSocket.receive(snapshot(1, "new-replica"));
+            system.loop([], []);
+            const recreated = Entity.findById(manager, "new-replica");
+            expect(
+                recreated?.getComponent(Transform)?.getWorldPosition()[0]
+            ).to.equal(3);
+            await system.stop();
+            expect(manager.entities.map((entity) => entity.id)).to.have.members(
+                [local.id, "replica", "new-replica"]
+            );
+        } finally {
+            await system.stop();
             Object.assign(globalThis, { WebSocket: originalWebSocket });
             FakeBrowserWebSocket.instance = undefined;
         }

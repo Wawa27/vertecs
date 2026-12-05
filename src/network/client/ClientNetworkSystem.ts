@@ -84,21 +84,20 @@ export default abstract class ClientNetworkSystem extends NetworkSystem {
 
     public async onStart(): Promise<void> {
         console.log(`Connecting to server : ${this.#address} ...`);
-        this.#webSocket = new WebSocket(this.#address);
+        const socket = new WebSocket(this.#address);
+        this.#webSocket = socket;
 
-        if (!this.#webSocket) {
-            throw new Error("Failed to connect to server");
-        }
-
-        this.#webSocket.addEventListener("open", () => {
+        socket.addEventListener("open", () => {
+            if (this.#webSocket !== socket) return;
             console.log("Connected to server");
             this.#connected = true;
             this.onConnect();
         });
 
-        this.#webSocket.addEventListener(
+        socket.addEventListener(
             "message",
             (event: { data: { toString: () => string } }) => {
+                if (this.#webSocket !== socket) return;
                 const snapshot = JSON.parse(
                     event.data.toString(),
                     NetworkSnapshot.reviver
@@ -117,15 +116,31 @@ export default abstract class ClientNetworkSystem extends NetworkSystem {
             }
         );
 
-        this.#webSocket.addEventListener("close", () => {
-            this.#connected = false;
-            this.onDisconnect();
+        socket.addEventListener("close", () => {
+            if (this.#webSocket === socket) this.#endSession();
         });
     }
 
     public async onStop(): Promise<void> {
-        this.#webSocket?.close();
-        this.onDisconnect();
+        const socket = this.#webSocket;
+        this.#endSession();
+        socket?.close();
+    }
+
+    #endSession(): void {
+        const hadSession = this.#webSocket !== undefined;
+        this.#webSocket = undefined;
+        this.#connected = false;
+        this.#networkId = undefined;
+        this.#pendingServerSnapshots.clear();
+        this.#pendingClientUpdates.clear();
+        this.$serverSnapshot = new NetworkSnapshot();
+        this.$clientSnapshot = new NetworkSnapshot();
+        this.#lastAppliedServerRevision = 0;
+        this.#nextClientRevision = 1;
+        this.#lastAckedClientRevision = 0;
+        this.#acknowledgementPending = false;
+        if (hadSession) this.onDisconnect();
     }
 
     public onEntityEligible(entity: Entity) {}

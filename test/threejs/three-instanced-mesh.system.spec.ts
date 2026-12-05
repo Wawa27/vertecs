@@ -1,0 +1,184 @@
+import { expect } from "chai";
+import {
+    BoxGeometry,
+    Group,
+    InstancedMesh,
+    Matrix4,
+    Mesh,
+    MeshBasicMaterial,
+} from "three";
+import {
+    AssetManager,
+    EcsManager,
+    Entity,
+    ThreeInstancedAsset,
+    ThreeInstancedMeshComponent,
+    ThreeInstancedMeshSystem,
+    ThreeObject3DComponent,
+    Transform,
+} from "../../src";
+
+it("batches local ECS entities, even without any network asset or callback", async () => {
+    const asset = "local-instancing-spec";
+    const model = new Group();
+    const mesh = new Mesh(new BoxGeometry(), new MeshBasicMaterial());
+    mesh.position.y = 3;
+    model.add(mesh);
+    AssetManager.set(
+        asset,
+        new Entity({ components: [new ThreeObject3DComponent(model)] })
+    );
+    const ecs = new EcsManager();
+    const system = new ThreeInstancedMeshSystem();
+    await ecs.addSystem(system);
+    const props = [2, 20].map((x) =>
+        ecs.createEntity({
+            components: [
+                new Transform([x, 7, 0]),
+                new ThreeInstancedAsset(asset),
+            ],
+        })
+    );
+    const batchDraws = () =>
+        ecs.entities.flatMap((entity) => {
+            const draw = entity.getComponent(ThreeObject3DComponent)?.object3D;
+            return draw instanceof InstancedMesh ? [draw] : [];
+        });
+    const update = () => {
+        const entries = props.filter((entity) =>
+            entity.hasComponent(Transform)
+        );
+        system.loop(
+            entries.map((entity) => [
+                entity.getComponent(ThreeInstancedAsset)!,
+                entity.getComponent(Transform)!,
+            ]),
+            entries
+        );
+    };
+    update();
+    expect(batchDraws()).to.have.lengthOf(1);
+    expect(
+        ecs.entities.some((entity) =>
+            entity.hasComponent(ThreeInstancedMeshComponent)
+        )
+    ).to.equal(false);
+    const [draw] = batchDraws();
+    expect(draw.count).to.equal(2);
+    expect(draw.geometry).to.equal(mesh.geometry);
+    const matrix = new Matrix4();
+    draw.getMatrixAt(1, matrix);
+    expect(matrix.elements.slice(12, 15)).to.deep.equal([20, 10, 0]);
+    props[0].destroy();
+    expect(draw.count).to.equal(1);
+    draw.getMatrixAt(0, matrix);
+    expect(matrix.elements.slice(12, 15)).to.deep.equal([20, 10, 0]);
+    let disposed = false;
+    draw.addEventListener("dispose", () => {
+        disposed = true;
+    });
+    await system.stop();
+    expect(batchDraws()).to.have.lengthOf(0);
+    expect(disposed).to.equal(true);
+});
+
+it("renames and repartitions the parts of a stationary model when the layout changes", async () => {
+    const asset = "multipart-partition-spec";
+    const model = new Group().add(
+        new Mesh(new BoxGeometry(), new MeshBasicMaterial()),
+        new Mesh(new BoxGeometry(), new MeshBasicMaterial())
+    );
+    AssetManager.set(
+        asset,
+        new Entity({ components: [new ThreeObject3DComponent(model)] })
+    );
+    const ecs = new EcsManager();
+    const system = new ThreeInstancedMeshSystem();
+    await ecs.addSystem(system);
+    const selector = new ThreeInstancedAsset(asset);
+    const transform = new Transform([40, 0, 0]);
+    const prop = ecs.createEntity({ components: [selector, transform] });
+    const drawNames = () =>
+        ecs.entities
+            .filter(
+                (entity) =>
+                    entity.getComponent(ThreeObject3DComponent)
+                        ?.object3D instanceof InstancedMesh
+            )
+            .map((entity) => entity.name);
+    try {
+        system.setPartition(() => "chunk:old");
+        system.loop([[selector, transform]], [prop]);
+        expect(drawNames()).to.deep.equal([
+            `chunk:old/${asset}/part-0`,
+            `chunk:old/${asset}/part-1`,
+        ]);
+        system.setPartition(() => "chunk:new");
+        system.loop([[selector, transform]], [prop]);
+        expect(drawNames()).to.deep.equal([
+            `chunk:new/${asset}/part-0`,
+            `chunk:new/${asset}/part-1`,
+        ]);
+    } finally {
+        await system.stop();
+    }
+});
+
+it("bounds offscreen matrix updates and resumes partial uploads after rendering", async () => {
+    const asset = "offscreen-update-spec";
+    AssetManager.set(
+        asset,
+        new Entity({
+            components: [
+                new ThreeObject3DComponent(
+                    new Mesh(new BoxGeometry(), new MeshBasicMaterial())
+                ),
+            ],
+        })
+    );
+    const ecs = new EcsManager();
+    const system = new ThreeInstancedMeshSystem();
+    await ecs.addSystem(system);
+    try {
+        const selectors = Array.from(
+            { length: 3 },
+            () => new ThreeInstancedAsset(asset)
+        );
+        const transforms = selectors.map(() => new Transform());
+        const components = selectors.map(
+            (selector, i): [ThreeInstancedAsset, Transform] => [
+                selector,
+                transforms[i],
+            ]
+        );
+        const props = components.map((entry) =>
+            ecs.createEntity({ components: entry })
+        );
+        const update = () => system.loop(components, props);
+        update();
+        const draw = ecs.entities
+            .map(
+                (entity) =>
+                    entity.getComponent(ThreeObject3DComponent)?.object3D
+            )
+            .find((object) => object instanceof InstancedMesh)!;
+        const buffer = draw.instanceMatrix;
+        buffer.onUploadCallback();
+        for (let i = 1; i <= 200; ++i) {
+            transforms[1].setPosition([0, i, 0]);
+            update();
+        }
+        expect(buffer.updateRanges).to.deep.equal([
+            { start: 0, count: buffer.array.length },
+        ]);
+        const matrix = new Matrix4();
+        draw.getMatrixAt(1, matrix);
+        expect(matrix.elements[13]).to.equal(200);
+        buffer.onUploadCallback();
+        transforms[1].setPosition([0, 201, 0]);
+        update();
+        expect(buffer.updateRanges).to.deep.equal([{ start: 16, count: 16 }]);
+    } finally {
+        await system.stop();
+    }
+});

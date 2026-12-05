@@ -1,7 +1,5 @@
 import { NetworkComponent } from "../../network";
-import AssetManager from "../AssetManager";
 import { Component } from "../../core";
-import { Transform } from "../../math";
 
 export default class NetworkAssetComponent extends NetworkComponent<string> {
     #assetName: string;
@@ -20,19 +18,7 @@ export default class NetworkAssetComponent extends NetworkComponent<string> {
     }
 
     read(assetName: string): void {
-        if (this.#assetName === assetName) {
-            return;
-        }
         this.#assetName = assetName;
-
-        // TODO: check if server or client
-        if (AssetManager.getAssetNames().length === 0) {
-            return;
-        }
-
-        const asset = AssetManager.get(assetName);
-        asset.getComponent(Transform)?.reset();
-        this.entity!.addChild(asset);
     }
 
     write(): string {

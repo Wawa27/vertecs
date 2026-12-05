@@ -9,6 +9,8 @@ import ThreeCss3dComponent from "./css3d/ThreeCss3dComponent";
 import ThreeDebuggerComponent from "./three-debugger.component";
 import EntityDebugger from "./EntityDebugger";
 import ThreeInstancedMeshComponent from "./three-instanced-mesh.component";
+import ThreeInstancedAsset from "./three-instanced-asset.component";
+import ThreeInstancedMeshSystem from "./three-instanced-mesh.system";
 import AnimatedState from "./fsm/AnimatedState";
 import AnimatedStateSystem from "./fsm/AnimatedStateSystem";
 import NetworkAssetComponent from "./network/network-asset.component";
@@ -36,6 +38,8 @@ export {
     EntityDebugger,
     EntityDebuggerSystem,
     ThreeInstancedMeshComponent,
+    ThreeInstancedAsset,
+    ThreeInstancedMeshSystem,
     AnimatedState,
     AnimatedStateSystem,
     ThreeShaderComponent,
