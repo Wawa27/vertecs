@@ -24,8 +24,19 @@ type Batch = {
     instances: Instance[];
     draws: Draw[];
 };
-type Instance = { revision?: number; batch?: Batch; slot: number };
+type Instance = {
+    revision?: number;
+    modelKey?: string;
+    batch?: Batch;
+    slot: number;
+};
 type PartitionAt = (x: number, z: number) => string | undefined;
+type ModelVariant = (
+    entity: Entity,
+    transform: Transform,
+    baseModelKey: string,
+    currentModelKey: string | undefined
+) => string | undefined;
 
 /** Creates one render entity per model part and spatial cell. */
 export default class ThreeInstancedMeshSystem extends System<Components> {
@@ -47,6 +58,8 @@ export default class ThreeInstancedMeshSystem extends System<Components> {
 
     #partitionAt: PartitionAt;
 
+    #modelVariant?: ModelVariant;
+
     public constructor(cellSize = 128) {
         super([ThreeInstancedAsset, Transform]);
         this.#partitionAt = (x, z) =>
@@ -59,6 +72,11 @@ export default class ThreeInstancedMeshSystem extends System<Components> {
         this.#instances.forEach((instance) => {
             instance.revision = undefined;
         });
+    }
+
+    /** Select a compatible render model, without changing the source entity. */
+    public setModelVariant(select?: ModelVariant): void {
+        this.#modelVariant = select;
     }
 
     public override onEntityNoLongerEligible(entity: Entity): void {
@@ -79,17 +97,34 @@ export default class ThreeInstancedMeshSystem extends System<Components> {
         entities: Entity[]
     ): void {
         entities.forEach((entity, i) => {
-            const [{ modelKey }, transform] = components[i];
-            const parts = this.#getParts(modelKey);
-            if (!parts) return;
+            const [{ modelKey: baseModelKey }, transform] = components[i];
             let instance = this.#instances.get(entity);
+            const variant = this.#modelVariant?.(
+                entity,
+                transform,
+                baseModelKey,
+                instance?.modelKey
+            );
+            const variantParts = variant ? this.#getParts(variant) : undefined;
+            const modelKey = variantParts && variant ? variant : baseModelKey;
             if (!instance) {
                 instance = { slot: -1 };
                 this.#instances.set(entity, instance);
             }
             const revision = transform.worldRevision;
-            if (revision === instance.revision) return;
+            if (
+                revision === instance.revision &&
+                modelKey === instance.modelKey
+            )
+                return;
+            const parts = variantParts ?? this.#getParts(baseModelKey);
+            if (!parts) {
+                this.#releaseSlot(instance);
+                instance.modelKey = undefined;
+                return;
+            }
             instance.revision = revision;
+            instance.modelKey = modelKey;
 
             // Match the world-space TRS used by the regular ThreeSystem path.
             const [x, y, z] = transform.getWorldPosition();

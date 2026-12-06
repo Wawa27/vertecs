@@ -124,6 +124,76 @@ it("renames and repartitions the parts of a stationary model when the layout cha
     }
 });
 
+it("rebatches a stationary instance when its render variant changes", async () => {
+    const base = "variant-spec-base";
+    const low = "variant-spec-low";
+    [base, low].forEach((key) => {
+        AssetManager.set(
+            key,
+            new Entity({
+                components: [
+                    new ThreeObject3DComponent(
+                        new Mesh(new BoxGeometry(), new MeshBasicMaterial())
+                    ),
+                ],
+            })
+        );
+    });
+    const ecs = new EcsManager();
+    const system = new ThreeInstancedMeshSystem();
+    await ecs.addSystem(system);
+    const props = [10, 20].map((x) =>
+        ecs.createEntity({
+            components: [
+                new ThreeInstancedAsset(base),
+                new Transform([x, 0, 0]),
+            ],
+        })
+    );
+    const update = () =>
+        system.loop(
+            props.map((entity) => [
+                entity.getComponent(ThreeInstancedAsset)!,
+                entity.getComponent(Transform)!,
+            ]),
+            props
+        );
+    const draws = () =>
+        ecs.entities.flatMap((entity) => {
+            const mesh = entity.getComponent(ThreeObject3DComponent)?.object3D;
+            return mesh instanceof InstancedMesh ? [mesh] : [];
+        });
+    let variant: string | undefined;
+    const visited = new Map<Entity, string | undefined>();
+    try {
+        system.setModelVariant((entity, _transform, _base, previous) => {
+            visited.set(entity, previous);
+            return entity === props[0] ? variant : undefined;
+        });
+        update();
+        const [full] = draws();
+        expect(full.count).to.equal(2);
+        variant = low;
+        update();
+        const reduced = draws().find((mesh) => mesh.name.endsWith(`/${low}`))!;
+        expect(reduced.count).to.equal(1);
+        expect(full.count).to.equal(1);
+        expect(visited.get(props[0])).to.equal(base);
+        const matrix = new Matrix4();
+        full.getMatrixAt(0, matrix);
+        expect(matrix.elements[12]).to.equal(20);
+        reduced.getMatrixAt(0, matrix);
+        expect(matrix.elements[12]).to.equal(10);
+        variant = "variant-spec-missing";
+        update();
+        expect(visited.get(props[0])).to.equal(low);
+        expect(draws()).to.deep.equal([full]);
+        expect(full.count).to.equal(2);
+    } finally {
+        await system.stop();
+    }
+});
+
 it("bounds offscreen matrix updates and resumes partial uploads after rendering", async () => {
     const asset = "offscreen-update-spec";
     AssetManager.set(
