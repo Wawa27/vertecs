@@ -25,6 +25,9 @@ export default abstract class System<T extends Component[] = []> {
 
     $dependencies: SystemConstructor<Component[]>[];
 
+    /** Run after these systems when they can run this tick, without waiting for them. */
+    $runAfter: SystemConstructor<Component[]>[] = [];
+
     #sleepTime: number;
 
     /**
@@ -138,6 +141,10 @@ export default abstract class System<T extends Component[] = []> {
 
     public get dependencies(): SystemConstructor<Component[]>[] {
         return this.$dependencies;
+    }
+
+    public get runAfter(): SystemConstructor<Component[]>[] {
+        return this.$runAfter;
     }
 
     public get lastUpdateTime(): number {

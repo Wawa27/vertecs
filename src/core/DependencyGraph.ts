@@ -1,71 +1,51 @@
 import System from "./System";
 
+type SystemType = System["dependencies"][number];
+
 export default class DependencyGraph {
     public static getOrderedSystems(systems: System[]): System[] {
-        const resolved: System[] = [];
-        const unresolved: System[] = [];
-
-        systems.forEach((system) => {
-            if (systems.includes(system) && !resolved.includes(system)) {
-                this.resolveSystem(systems, system, resolved, unresolved);
+        // Take one eligibility snapshot before walking dependencies.
+        const due = systems.filter((system) => system.hasEnoughTimePassed());
+        const targets = new Map<SystemType, System | undefined>();
+        const target = (type: SystemType) => {
+            if (!targets.has(type)) {
+                targets.set(
+                    type,
+                    due.find((system) => system instanceof type)
+                );
             }
-        });
+            return targets.get(type);
+        };
 
-        return resolved;
-    }
-
-    private static resolveSystem(
-        systems: System[],
-        systemToResolve: System,
-        resolvedSystems: System[],
-        unresolved: System[]
-    ): boolean {
-        if (!systemToResolve.hasEnoughTimePassed()) {
-            return false;
-        }
-
-        unresolved.push(systemToResolve);
-
-        const dependencies = systemToResolve.dependencies.map(
-            (dependencyClass) =>
-                systems.find((system) => system instanceof dependencyClass)
-        );
-
-        for (let i = 0; i < dependencies.length; i++) {
-            const dependency = dependencies[i];
-            if (!dependency || !dependency.hasEnoughTimePassed()) {
-                const index = unresolved.indexOf(systemToResolve);
-                if (index > -1) {
-                    unresolved.splice(index, 1);
-                }
-                return false;
+        const resolving = new Set<System>();
+        const resolved = new Map<System, boolean>();
+        const ordered: System[] = [];
+        const resolve = (system: System): boolean => {
+            const previous = resolved.get(system);
+            if (previous !== undefined) return previous;
+            if (resolving.has(system)) {
+                throw new Error(
+                    `Cyclic system dependency: ${system.constructor.name}`
+                );
             }
-
-            if (!resolvedSystems.includes(dependency)) {
-                if (
-                    !this.resolveSystem(
-                        systems,
-                        dependency,
-                        resolvedSystems,
-                        unresolved
-                    )
-                ) {
-                    // If we can't resolve the dependency, we can't resolve the system.
-                    const index = unresolved.indexOf(systemToResolve);
-                    if (index > -1) {
-                        unresolved.splice(index, 1);
-                    }
-                    return false;
-                }
+            resolving.add(system);
+            const canRun = system.dependencies.every((type) => {
+                const dependency = target(type);
+                return dependency !== undefined && resolve(dependency);
+            });
+            if (canRun) {
+                system.runAfter.forEach((type) => {
+                    const dependency = target(type);
+                    if (dependency) resolve(dependency);
+                });
+                ordered.push(system);
             }
-        }
+            resolving.delete(system);
+            resolved.set(system, canRun);
+            return canRun;
+        };
 
-        resolvedSystems.push(systemToResolve);
-        const index = unresolved.indexOf(systemToResolve);
-        if (index > -1) {
-            unresolved.splice(index, 1);
-        }
-
-        return true;
+        due.forEach(resolve);
+        return ordered;
     }
 }

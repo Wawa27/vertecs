@@ -73,11 +73,10 @@ export default class ThreeSystem extends System<
     }
 
     public onAddedToEcsManager(ecsManager: EcsManager) {
-        this.#lightSystem = new ThreeLightSystem(
-            this.#scene,
-            this.tps,
-            this.$dependencies
-        );
+        this.#lightSystem = new ThreeLightSystem(this.#scene, this.tps, [
+            ...this.$dependencies,
+        ]);
+        this.#lightSystem.$runAfter.push(...this.$runAfter);
         ecsManager.addSystem(this.#lightSystem);
 
         if (!this.#cameraSystem) {
@@ -85,11 +84,7 @@ export default class ThreeSystem extends System<
         }
         ecsManager.addSystem(this.#cameraSystem);
 
-        this.$dependencies = [
-            ...this.$dependencies,
-            ThreeCameraSystem,
-            ThreeLightSystem,
-        ];
+        this.$runAfter.push(ThreeCameraSystem, ThreeLightSystem);
 
         if (document.getElementById("hud")) {
             this.#css3dSystem = new ThreeCss3dSystem(this, this.tps);

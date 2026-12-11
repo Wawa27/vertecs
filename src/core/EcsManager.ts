@@ -213,15 +213,12 @@ export default class EcsManager {
             return;
         }
 
-        // Make a tree of systems based on their dependencies
-        const systemsToUpdate: System<any>[] = [];
-        this.ecsGroups.forEach((ecsGroup, group) => {
-            ecsGroup.systems
-                .filter((system) => system.hasEnoughTimePassed())
-                .forEach((system) => systemsToUpdate.push(system));
+        const systems: System<any>[] = [];
+        this.ecsGroups.forEach((ecsGroup) => {
+            ecsGroup.systems.forEach((system) => systems.push(system));
         });
 
-        DependencyGraph.getOrderedSystems(systemsToUpdate).forEach((system) => {
+        DependencyGraph.getOrderedSystems(systems).forEach((system) => {
             const ecsGroup = this.ecsGroups.get(system.filter);
 
             if (!ecsGroup) {

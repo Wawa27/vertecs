@@ -82,6 +82,71 @@ it("batches local ECS entities, even without any network asset or callback", asy
     expect(disposed).to.equal(true);
 });
 
+it("keeps stationary shadow-filtered instances visible in the same partition", async () => {
+    const key = "shadow-filter-spec";
+    const source = new Mesh(new BoxGeometry(), new MeshBasicMaterial());
+    source.castShadow = true;
+    source.receiveShadow = true;
+    AssetManager.set(
+        key,
+        new Entity({ components: [new ThreeObject3DComponent(source)] })
+    );
+    const ecs = new EcsManager();
+    const system = new ThreeInstancedMeshSystem();
+    await ecs.addSystem(system);
+    const components: [ThreeInstancedAsset, Transform][] = [2, 20].map((x) => [
+        new ThreeInstancedAsset(key),
+        new Transform([x, 0, 0]),
+    ]);
+    const props = components.map((parts) =>
+        ecs.createEntity({ components: parts })
+    );
+    const matrix = new Matrix4();
+    const draw = () => {
+        system.loop(components, props);
+        return ecs.entities
+            .flatMap((entity) => {
+                const mesh = entity.getComponent(
+                    ThreeObject3DComponent
+                )?.object3D;
+                if (!(mesh instanceof InstancedMesh)) return [];
+                expect(mesh.receiveShadow).to.equal(true);
+                return Array.from({ length: mesh.count }, (_, slot) => {
+                    mesh.getMatrixAt(slot, matrix);
+                    return {
+                        x: matrix.elements[12],
+                        castShadow: mesh.castShadow,
+                    };
+                });
+            })
+            .sort((a, b) => a.x - b.x);
+    };
+    let cutoff = 10;
+    try {
+        system.setShadowFilter(
+            (transform) => transform.getWorldPosition()[0] < cutoff
+        );
+        expect(draw()).to.deep.equal([
+            { x: 2, castShadow: true },
+            { x: 20, castShadow: false },
+        ]);
+        cutoff = 22;
+        expect(draw()).to.deep.equal([
+            { x: 2, castShadow: true },
+            { x: 20, castShadow: true },
+        ]);
+        cutoff = 10;
+        draw();
+        system.setShadowFilter(undefined);
+        expect(draw()).to.deep.equal([
+            { x: 2, castShadow: true },
+            { x: 20, castShadow: true },
+        ]);
+    } finally {
+        await system.stop();
+    }
+});
+
 it("renames and repartitions the parts of a stationary model when the layout changes", async () => {
     const asset = "multipart-partition-spec";
     const model = new Group().add(

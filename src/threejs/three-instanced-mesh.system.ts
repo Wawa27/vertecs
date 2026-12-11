@@ -17,16 +17,19 @@ const MAX_MATRIX_UPDATE_RANGES = 32;
 
 type Components = [ThreeInstancedAsset, Transform];
 type Part = { mesh: Mesh; localMatrix: Matrix4 };
+type Model = { parts: Part[]; castsShadow: boolean };
 type Draw = { entity: Entity; mesh: InstancedMesh; part: Part };
 type Batch = {
     key: string;
     name: string;
+    shadowsEnabled: boolean;
     instances: Instance[];
     draws: Draw[];
 };
 type Instance = {
     revision?: number;
     modelKey?: string;
+    shadowsEnabled?: boolean;
     batch?: Batch;
     slot: number;
 };
@@ -37,10 +40,14 @@ type ModelVariant = (
     baseModelKey: string,
     currentModelKey: string | undefined
 ) => string | undefined;
+type ShadowFilter = (
+    transform: Transform,
+    previouslyEnabled: boolean
+) => boolean;
 
 /** Creates one render entity per model part and spatial cell. */
 export default class ThreeInstancedMeshSystem extends System<Components> {
-    readonly #models = new Map<string, Part[] | undefined>();
+    readonly #models = new Map<string, Model | undefined>();
 
     readonly #instances = new Map<Entity, Instance>();
 
@@ -60,6 +67,8 @@ export default class ThreeInstancedMeshSystem extends System<Components> {
 
     #modelVariant?: ModelVariant;
 
+    #shadowFilter?: ShadowFilter;
+
     public constructor(cellSize = 128) {
         super([ThreeInstancedAsset, Transform]);
         this.#partitionAt = (x, z) =>
@@ -77,6 +86,11 @@ export default class ThreeInstancedMeshSystem extends System<Components> {
     /** Select a compatible render model, without changing the source entity. */
     public setModelVariant(select?: ModelVariant): void {
         this.#modelVariant = select;
+    }
+
+    /** Split casting and non-casting instances without changing their visible model. */
+    public setShadowFilter(filter?: ShadowFilter): void {
+        this.#shadowFilter = filter;
     }
 
     public override onEntityNoLongerEligible(entity: Entity): void {
@@ -105,26 +119,35 @@ export default class ThreeInstancedMeshSystem extends System<Components> {
                 baseModelKey,
                 instance?.modelKey
             );
-            const variantParts = variant ? this.#getParts(variant) : undefined;
-            const modelKey = variantParts && variant ? variant : baseModelKey;
+            const variantModel = variant ? this.#getModel(variant) : undefined;
+            const modelKey = variantModel && variant ? variant : baseModelKey;
             if (!instance) {
                 instance = { slot: -1 };
                 this.#instances.set(entity, instance);
             }
             const revision = transform.worldRevision;
-            if (
-                revision === instance.revision &&
-                modelKey === instance.modelKey
-            )
-                return;
-            const parts = variantParts ?? this.#getParts(baseModelKey);
-            if (!parts) {
+            const model = variantModel ?? this.#getModel(baseModelKey);
+            if (!model) {
                 this.#releaseSlot(instance);
                 instance.modelKey = undefined;
                 return;
             }
+            const shadowsEnabled =
+                !model.castsShadow ||
+                (this.#shadowFilter?.(
+                    transform,
+                    instance.shadowsEnabled ?? true
+                ) ??
+                    true);
+            if (
+                revision === instance.revision &&
+                modelKey === instance.modelKey &&
+                shadowsEnabled === instance.shadowsEnabled
+            )
+                return;
             instance.revision = revision;
             instance.modelKey = modelKey;
+            instance.shadowsEnabled = shadowsEnabled;
 
             // Match the world-space TRS used by the regular ThreeSystem path.
             const [x, y, z] = transform.getWorldPosition();
@@ -135,14 +158,15 @@ export default class ThreeInstancedMeshSystem extends System<Components> {
             }
             const [qx, qy, qz, qw] = transform.getWorldRotation();
             const [sx, sy, sz] = transform.getWorldScale();
-            const key = JSON.stringify([partition, modelKey]);
+            const key = JSON.stringify([partition, modelKey, shadowsEnabled]);
             if (instance.batch?.key !== key) {
                 this.#releaseSlot(instance);
                 let batch = this.#batches.get(key);
                 if (!batch) {
                     batch = {
                         key,
-                        name: `${partition}/${modelKey}`,
+                        name: `${partition}${shadowsEnabled ? "" : ":shadowless"}/${modelKey}`,
+                        shadowsEnabled,
                         instances: [],
                         draws: [],
                     };
@@ -155,7 +179,11 @@ export default class ThreeInstancedMeshSystem extends System<Components> {
                     instance.slot ===
                     (batch.draws[0]?.mesh.instanceMatrix.count ?? 0)
                 ) {
-                    this.#resize(batch, parts, Math.max(1, instance.slot * 2));
+                    this.#resize(
+                        batch,
+                        model.parts,
+                        Math.max(1, instance.slot * 2)
+                    );
                 }
             }
 
@@ -176,9 +204,16 @@ export default class ThreeInstancedMeshSystem extends System<Components> {
         });
     }
 
-    #getParts(key: string): Part[] | undefined {
+    #getModel(key: string): Model | undefined {
         if (!this.#models.has(key) && AssetManager.isModelAsset(key)) {
-            this.#models.set(key, readParts(AssetManager.get(key)));
+            const parts = readParts(AssetManager.get(key));
+            this.#models.set(
+                key,
+                parts && {
+                    parts,
+                    castsShadow: parts.some(({ mesh }) => mesh.castShadow),
+                }
+            );
         }
         return this.#models.get(key);
     }
@@ -194,7 +229,7 @@ export default class ThreeInstancedMeshSystem extends System<Components> {
             );
             mesh.name =
                 parts.length === 1 ? batch.name : `${batch.name}/part-${index}`;
-            mesh.castShadow = source.castShadow;
+            mesh.castShadow = source.castShadow && batch.shadowsEnabled;
             mesh.receiveShadow = source.receiveShadow;
             mesh.layers.mask = source.layers.mask;
             mesh.renderOrder = source.renderOrder;
