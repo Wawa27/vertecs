@@ -24,6 +24,14 @@ type PendingClientComponentUpdate = PendingNetworkComponentUpdate<any> & {
     className: string;
 };
 
+type ApplyingServerSnapshot = {
+    snapshot: NetworkSnapshot;
+    revision?: number;
+    entities: SerializedNetworkEntity[];
+    nextEntity: number;
+    initialized: boolean;
+};
+
 /**
  * Entry point for the client-side networking.
  * This system is responsible for sending and receiving entities over the networking.
@@ -61,6 +69,8 @@ export default abstract class ClientNetworkSystem extends NetworkSystem {
 
     #acknowledgementPending: boolean;
 
+    #applyingServerSnapshot?: ApplyingServerSnapshot;
+
     protected constructor(
         allowedNetworkComponents: ComponentClass[],
         address: string,
@@ -80,6 +90,7 @@ export default abstract class ClientNetworkSystem extends NetworkSystem {
         this.#nextClientRevision = 1;
         this.#lastAckedClientRevision = 0;
         this.#acknowledgementPending = false;
+        this.#applyingServerSnapshot = undefined;
     }
 
     public async onStart(): Promise<void> {
@@ -140,6 +151,7 @@ export default abstract class ClientNetworkSystem extends NetworkSystem {
         this.#nextClientRevision = 1;
         this.#lastAckedClientRevision = 0;
         this.#acknowledgementPending = false;
+        this.#applyingServerSnapshot = undefined;
         if (hadSession) this.onDisconnect();
     }
 
@@ -150,42 +162,7 @@ export default abstract class ClientNetworkSystem extends NetworkSystem {
         entities: Entity[],
         deltaTime: number
     ): void {
-        if (
-            this.$serverSnapshot.commands.length > 0 ||
-            this.$serverSnapshot.entities.size > 0 ||
-            this.$serverSnapshot.ackRevision > 0
-        ) {
-            this.#acknowledgeClientRevision(
-                this.$serverSnapshot.ackRevision
-            );
-            this.$serverSnapshot.commands.forEach((serializedCommand) => {
-                this.onCommand(serializedCommand);
-            });
-
-            this.$serverSnapshot.entities.forEach((serializedEntity) => {
-                this.deserializeEntity(serializedEntity);
-            });
-
-            this.$serverSnapshot = new NetworkSnapshot();
-        }
-
-        let nextRevision = this.#lastAppliedServerRevision + 1;
-        let pendingSnapshot = this.#pendingServerSnapshots.get(nextRevision);
-        while (pendingSnapshot) {
-            this.#acknowledgeClientRevision(pendingSnapshot.ackRevision);
-            pendingSnapshot.commands.forEach((serializedCommand) => {
-                this.onCommand(serializedCommand);
-            });
-            pendingSnapshot.entities.forEach((serializedEntity) => {
-                this.deserializeEntity(serializedEntity);
-            });
-
-            this.#pendingServerSnapshots.delete(nextRevision);
-            this.#lastAppliedServerRevision = nextRevision;
-            this.#acknowledgementPending = true;
-            nextRevision += 1;
-            pendingSnapshot = this.#pendingServerSnapshots.get(nextRevision);
-        }
+        this.#applyServerWork();
 
         if (!this.#connected) {
             return;
@@ -229,6 +206,76 @@ export default abstract class ClientNetworkSystem extends NetworkSystem {
         this.#acknowledgementPending = false;
 
         this.#webSocket?.send(JSON.stringify(deltaSnapshot));
+    }
+
+    #applyServerWork(): void {
+        let appliedEntity = false;
+        while (true) {
+            this.#applyingServerSnapshot ??=
+                this.#takeNextServerSnapshot();
+            const applying = this.#applyingServerSnapshot;
+            if (!applying) return;
+
+            if (!applying.initialized) {
+                this.#acknowledgeClientRevision(
+                    applying.snapshot.ackRevision
+                );
+                applying.snapshot.commands.forEach((serializedCommand) =>
+                    this.onCommand(serializedCommand)
+                );
+                applying.initialized = true;
+            }
+
+            while (applying.nextEntity < applying.entities.length) {
+                if (appliedEntity && this.shouldYieldServerWork()) return;
+                this.deserializeEntity(
+                    applying.entities[applying.nextEntity++]
+                );
+                appliedEntity = true;
+            }
+
+            if (applying.revision !== undefined) {
+                this.#pendingServerSnapshots.delete(applying.revision);
+                this.#lastAppliedServerRevision = applying.revision;
+                this.#acknowledgementPending = true;
+            }
+            this.#applyingServerSnapshot = undefined;
+            if (appliedEntity && this.shouldYieldServerWork()) return;
+        }
+    }
+
+    #takeNextServerSnapshot(): ApplyingServerSnapshot | undefined {
+        if (
+            this.$serverSnapshot.commands.length > 0 ||
+            this.$serverSnapshot.entities.size > 0 ||
+            this.$serverSnapshot.ackRevision > 0
+        ) {
+            const snapshot = this.$serverSnapshot;
+            this.$serverSnapshot = new NetworkSnapshot();
+            return {
+                snapshot,
+                entities: [...snapshot.entities.values()],
+                nextEntity: 0,
+                initialized: false,
+            };
+        }
+
+        const revision = this.#lastAppliedServerRevision + 1;
+        const snapshot = this.#pendingServerSnapshots.get(revision);
+        return snapshot
+            ? {
+                  snapshot,
+                  revision,
+                  entities: [...snapshot.entities.values()],
+                  nextEntity: 0,
+                  initialized: false,
+              }
+            : undefined;
+    }
+
+    /** Override to pause server entity application until the next frame. */
+    protected shouldYieldServerWork(): boolean {
+        return false;
     }
 
     #acknowledgeClientRevision(revision: number): void {

@@ -18,6 +18,50 @@ import {
     Transform,
 } from "../../src";
 
+it("keeps legacy asset data and carries an optional partition size", () => {
+    const legacy = new ThreeInstancedAsset();
+    legacy.read("rock_01");
+    expect(legacy.write()).to.equal("rock_01");
+
+    const configured = new ThreeInstancedAsset();
+    configured.read({ modelKey: "mushroom_01", partitionSize: 512 });
+    expect(configured.write()).to.deep.equal({
+        modelKey: "mushroom_01",
+        partitionSize: 512,
+    });
+    expect(configured.clone().partitionSize).to.equal(512);
+});
+
+it("passes the asset partition size to the spatial partition policy", async () => {
+    const asset = "partition-size-spec";
+    AssetManager.set(
+        asset,
+        new Entity({
+            components: [
+                new ThreeObject3DComponent(
+                    new Mesh(new BoxGeometry(), new MeshBasicMaterial())
+                ),
+            ],
+        })
+    );
+    const ecs = new EcsManager();
+    const system = new ThreeInstancedMeshSystem();
+    const selector = new ThreeInstancedAsset(asset, 512);
+    const transform = new Transform([10, 0, 20]);
+    const entity = ecs.createEntity({ components: [selector, transform] });
+    let received: unknown[] = [];
+    system.setPartition((...args) => {
+        received = args;
+        return "wide";
+    });
+    await ecs.addSystem(system);
+
+    system.loop([[selector, transform]], [entity]);
+
+    expect(received).to.deep.equal([10, 20, asset, 512]);
+    await system.stop();
+});
+
 it("batches local ECS entities, even without any network asset or callback", async () => {
     const asset = "local-instancing-spec";
     const model = new Group();
@@ -82,6 +126,54 @@ it("batches local ECS entities, even without any network asset or callback", asy
     expect(disposed).to.equal(true);
 });
 
+it("resumes newly eligible instances across frame budgets", async () => {
+    const asset = "budgeted-instancing-spec";
+    AssetManager.set(
+        asset,
+        new Entity({
+            components: [
+                new ThreeObject3DComponent(
+                    new Mesh(new BoxGeometry(), new MeshBasicMaterial())
+                ),
+            ],
+        })
+    );
+    const ecs = new EcsManager();
+    const system = new ThreeInstancedMeshSystem();
+    system.setWorkBudget({
+        beginWork() {},
+        endWork() {},
+        shouldYield: () => true,
+    });
+    await ecs.addSystem(system);
+    const props = [1, 2, 3].map((x) =>
+        ecs.createEntity({
+            components: [
+                new ThreeInstancedAsset(asset),
+                new Transform([x, 0, 0]),
+            ],
+        })
+    );
+    const components = props.map((entity): [ThreeInstancedAsset, Transform] => [
+        entity.getComponent(ThreeInstancedAsset)!,
+        entity.getComponent(Transform)!,
+    ]);
+    const count = () =>
+        ecs.entities
+            .map(
+                (entity) =>
+                    entity.getComponent(ThreeObject3DComponent)?.object3D
+            )
+            .find((object) => object instanceof InstancedMesh)?.count ?? 0;
+
+    system.loop(components, props);
+    expect(count()).to.equal(1);
+    system.loop(components, props);
+    expect(count()).to.equal(2);
+    system.loop(components, props);
+    expect(count()).to.equal(3);
+});
+
 it("keeps stationary shadow-filtered instances visible in the same partition", async () => {
     const key = "shadow-filter-spec";
     const source = new Mesh(new BoxGeometry(), new MeshBasicMaterial());
@@ -124,7 +216,7 @@ it("keeps stationary shadow-filtered instances visible in the same partition", a
     let cutoff = 10;
     try {
         system.setShadowFilter(
-            (transform) => transform.getWorldPosition()[0] < cutoff
+            (_entity, transform) => transform.getWorldPosition()[0] < cutoff
         );
         expect(draw()).to.deep.equal([
             { x: 2, castShadow: true },

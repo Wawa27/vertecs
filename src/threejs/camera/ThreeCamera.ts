@@ -11,6 +11,12 @@ export default class ThreeCamera extends Component {
 
     readonly #orbitControls: boolean;
 
+    /** Zero keeps the target height exact. Positive values smooth vertical follow. */
+    public verticalFollowHalfLifeMs = 0;
+
+    /** Maximum vertical movement of the smoothed follow anchor, in world units/second. */
+    public maxVerticalFollowSpeed = Infinity;
+
     public constructor(
         camera: Camera,
         lookAt?: Entity,

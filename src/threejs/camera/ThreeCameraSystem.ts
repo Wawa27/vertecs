@@ -12,6 +12,10 @@ export default class ThreeCameraSystem extends System<
 
     #renderer: WebGLRenderer;
 
+    #followTarget?: Entity;
+
+    #followTargetY?: number;
+
     public constructor(
         renderer: WebGLRenderer,
         tps?: number,
@@ -73,10 +77,41 @@ export default class ThreeCameraSystem extends System<
             const targetWorldPosition = targetTransform.getWorldPosition();
             const cameraWorldPosition = cameraTransform.getWorldPosition();
 
+            const clampedDeltaTime = Math.min(deltaTime, 33.33);
+            if (
+                this.#followTarget !== cameraComponent.lookAt ||
+                this.#followTargetY === undefined
+            ) {
+                this.#followTarget = cameraComponent.lookAt;
+                this.#followTargetY = targetWorldPosition[1];
+            } else if (cameraComponent.verticalFollowHalfLifeMs > 0) {
+                const alpha =
+                    1 -
+                    2 **
+                        (-clampedDeltaTime /
+                            cameraComponent.verticalFollowHalfLifeMs);
+                const requested =
+                    (targetWorldPosition[1] - this.#followTargetY) * alpha;
+                const maximum =
+                    cameraComponent.maxVerticalFollowSpeed *
+                    (clampedDeltaTime / 1000);
+                this.#followTargetY += Math.max(
+                    -maximum,
+                    Math.min(maximum, requested)
+                );
+            } else {
+                this.#followTargetY = targetWorldPosition[1];
+            }
+            const followTarget = vec3.fromValues(
+                targetWorldPosition[0],
+                this.#followTargetY,
+                targetWorldPosition[2]
+            );
+
             const currentOffset = vec3.sub(
                 vec3.create(),
                 cameraWorldPosition,
-                targetWorldPosition
+                followTarget
             );
 
             const targetOffset = vec3.transformQuat(
@@ -85,7 +120,6 @@ export default class ThreeCameraSystem extends System<
                 targetWorldRotation
             );
 
-            const clampedDeltaTime = Math.min(deltaTime, 33.33);
             const currentWorldTargetOffset = vec3.lerp(
                 vec3.create(),
                 currentOffset,
@@ -95,11 +129,11 @@ export default class ThreeCameraSystem extends System<
 
             vec3.add(
                 currentWorldTargetOffset,
-                targetWorldPosition,
+                followTarget,
                 currentWorldTargetOffset
             );
             cameraTransform.setWorldPosition(currentWorldTargetOffset);
-            cameraTransform.targetTo(targetTransform.getWorldPosition());
+            cameraTransform.targetTo(followTarget);
         }
 
         const cameraWorldPosition = cameraTransform.getWorldPosition();

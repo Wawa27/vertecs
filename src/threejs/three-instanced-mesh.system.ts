@@ -29,11 +29,17 @@ type Batch = {
 type Instance = {
     revision?: number;
     modelKey?: string;
+    partitionSize?: number;
     shadowsEnabled?: boolean;
     batch?: Batch;
     slot: number;
 };
-type PartitionAt = (x: number, z: number) => string | undefined;
+type PartitionAt = (
+    x: number,
+    z: number,
+    modelKey: string,
+    partitionSize: number | undefined
+) => string | undefined;
 type ModelVariant = (
     entity: Entity,
     transform: Transform,
@@ -41,9 +47,16 @@ type ModelVariant = (
     currentModelKey: string | undefined
 ) => string | undefined;
 type ShadowFilter = (
+    entity: Entity,
     transform: Transform,
+    modelKey: string,
     previouslyEnabled: boolean
 ) => boolean;
+type WorkBudget = {
+    beginWork(): void;
+    endWork(): void;
+    shouldYield(): boolean;
+};
 
 /** Creates one render entity per model part and spatial cell. */
 export default class ThreeInstancedMeshSystem extends System<Components> {
@@ -69,6 +82,10 @@ export default class ThreeInstancedMeshSystem extends System<Components> {
 
     #shadowFilter?: ShadowFilter;
 
+    #workBudget?: WorkBudget;
+
+    #cursor = 0;
+
     public constructor(cellSize = 128) {
         super([ThreeInstancedAsset, Transform]);
         this.#partitionAt = (x, z) =>
@@ -93,6 +110,11 @@ export default class ThreeInstancedMeshSystem extends System<Components> {
         this.#shadowFilter = filter;
     }
 
+    /** Share a caller-owned per-frame budget while scanning instances. */
+    public setWorkBudget(workBudget?: WorkBudget): void {
+        this.#workBudget = workBudget;
+    }
+
     public override onEntityNoLongerEligible(entity: Entity): void {
         const instance = this.#instances.get(entity);
         if (instance) this.#releaseSlot(instance);
@@ -110,97 +132,121 @@ export default class ThreeInstancedMeshSystem extends System<Components> {
         components: Components[],
         entities: Entity[]
     ): void {
-        entities.forEach((entity, i) => {
-            const [{ modelKey: baseModelKey }, transform] = components[i];
-            let instance = this.#instances.get(entity);
-            const variant = this.#modelVariant?.(
+        if (!entities.length) {
+            this.#cursor = 0;
+            return;
+        }
+        this.#workBudget?.beginWork();
+        try {
+            let processed = 0;
+            while (processed < entities.length) {
+                const index = this.#cursor % entities.length;
+                this.#updateInstance(entities[index], components[index]);
+                this.#cursor = (index + 1) % entities.length;
+                processed++;
+                if (this.#workBudget?.shouldYield()) break;
+            }
+        } finally {
+            this.#workBudget?.endWork();
+        }
+    }
+
+    #updateInstance(
+        entity: Entity,
+        [{ modelKey: baseModelKey, partitionSize }, transform]: Components
+    ): void {
+        let instance = this.#instances.get(entity);
+        const variant = this.#modelVariant?.(
+            entity,
+            transform,
+            baseModelKey,
+            instance?.modelKey
+        );
+        const variantModel = variant ? this.#getModel(variant) : undefined;
+        const modelKey = variantModel && variant ? variant : baseModelKey;
+        if (!instance) {
+            instance = { slot: -1 };
+            this.#instances.set(entity, instance);
+        }
+        const revision = transform.worldRevision;
+        const model = variantModel ?? this.#getModel(baseModelKey);
+        if (!model) {
+            this.#releaseSlot(instance);
+            instance.modelKey = undefined;
+            return;
+        }
+        const shadowsEnabled =
+            !model.castsShadow ||
+            (this.#shadowFilter?.(
                 entity,
                 transform,
-                baseModelKey,
-                instance?.modelKey
-            );
-            const variantModel = variant ? this.#getModel(variant) : undefined;
-            const modelKey = variantModel && variant ? variant : baseModelKey;
-            if (!instance) {
-                instance = { slot: -1 };
-                this.#instances.set(entity, instance);
+                modelKey,
+                instance.shadowsEnabled ?? true
+            ) ??
+                true);
+        if (
+            revision === instance.revision &&
+            modelKey === instance.modelKey &&
+            partitionSize === instance.partitionSize &&
+            shadowsEnabled === instance.shadowsEnabled
+        )
+            return;
+        instance.revision = revision;
+        instance.modelKey = modelKey;
+        instance.partitionSize = partitionSize;
+        instance.shadowsEnabled = shadowsEnabled;
+
+        // Match the world-space TRS used by the regular ThreeSystem path.
+        const [x, y, z] = transform.getWorldPosition();
+        const partition = this.#partitionAt(x, z, modelKey, partitionSize);
+        if (partition === undefined) {
+            this.#releaseSlot(instance);
+            return;
+        }
+        const [qx, qy, qz, qw] = transform.getWorldRotation();
+        const [sx, sy, sz] = transform.getWorldScale();
+        const key = JSON.stringify([partition, modelKey, shadowsEnabled]);
+        if (instance.batch?.key !== key) {
+            this.#releaseSlot(instance);
+            let batch = this.#batches.get(key);
+            if (!batch) {
+                batch = {
+                    key,
+                    name: `${partition}${shadowsEnabled ? "" : ":shadowless"}/${modelKey}`,
+                    shadowsEnabled,
+                    instances: [],
+                    draws: [],
+                };
+                this.#batches.set(key, batch);
             }
-            const revision = transform.worldRevision;
-            const model = variantModel ?? this.#getModel(baseModelKey);
-            if (!model) {
-                this.#releaseSlot(instance);
-                instance.modelKey = undefined;
-                return;
-            }
-            const shadowsEnabled =
-                !model.castsShadow ||
-                (this.#shadowFilter?.(
-                    transform,
-                    instance.shadowsEnabled ?? true
-                ) ??
-                    true);
+            instance.batch = batch;
+            instance.slot = batch.instances.length;
+            batch.instances.push(instance);
             if (
-                revision === instance.revision &&
-                modelKey === instance.modelKey &&
-                shadowsEnabled === instance.shadowsEnabled
-            )
-                return;
-            instance.revision = revision;
-            instance.modelKey = modelKey;
-            instance.shadowsEnabled = shadowsEnabled;
-
-            // Match the world-space TRS used by the regular ThreeSystem path.
-            const [x, y, z] = transform.getWorldPosition();
-            const partition = this.#partitionAt(x, z);
-            if (partition === undefined) {
-                this.#releaseSlot(instance);
-                return;
-            }
-            const [qx, qy, qz, qw] = transform.getWorldRotation();
-            const [sx, sy, sz] = transform.getWorldScale();
-            const key = JSON.stringify([partition, modelKey, shadowsEnabled]);
-            if (instance.batch?.key !== key) {
-                this.#releaseSlot(instance);
-                let batch = this.#batches.get(key);
-                if (!batch) {
-                    batch = {
-                        key,
-                        name: `${partition}${shadowsEnabled ? "" : ":shadowless"}/${modelKey}`,
-                        shadowsEnabled,
-                        instances: [],
-                        draws: [],
-                    };
-                    this.#batches.set(key, batch);
-                }
-                instance.batch = batch;
-                instance.slot = batch.instances.length;
-                batch.instances.push(instance);
-                if (
-                    instance.slot ===
-                    (batch.draws[0]?.mesh.instanceMatrix.count ?? 0)
-                ) {
-                    this.#resize(
-                        batch,
-                        model.parts,
-                        Math.max(1, instance.slot * 2)
-                    );
-                }
-            }
-
-            this.#world.compose(
-                this.#position.set(x, y, z),
-                this.#rotation.set(qx, qy, qz, qw),
-                this.#scale.set(sx, sy, sz)
-            );
-            const batch = instance.batch!;
-            const { slot } = instance;
-            batch.draws.forEach(({ mesh, part }) => {
-                mesh.setMatrixAt(
-                    slot,
-                    this.#matrix.multiplyMatrices(this.#world, part.localMatrix)
+                instance.slot ===
+                (batch.draws[0]?.mesh.instanceMatrix.count ?? 0)
+            ) {
+                this.#resize(
+                    batch,
+                    model.parts,
+                    Math.max(1, instance.slot * 2)
                 );
-                this.#updateDraw(mesh, batch.instances.length, slot);
-            });
+            }
+        }
+
+        this.#world.compose(
+            this.#position.set(x, y, z),
+            this.#rotation.set(qx, qy, qz, qw),
+            this.#scale.set(sx, sy, sz)
+        );
+        const batch = instance.batch!;
+        const { slot } = instance;
+        batch.draws.forEach(({ mesh, part }) => {
+            mesh.setMatrixAt(
+                slot,
+                this.#matrix.multiplyMatrices(this.#world, part.localMatrix)
+            );
+            this.#updateDraw(mesh, batch.instances.length, slot);
         });
     }
 

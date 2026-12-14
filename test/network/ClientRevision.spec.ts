@@ -54,6 +54,8 @@ class FakeBrowserWebSocket {
 }
 
 class RevisionClientNetworkSystem extends ClientNetworkSystem {
+    public budgetServerWork = false;
+
     public constructor() {
         super([NetworkTransform], "ws://test");
     }
@@ -65,9 +67,62 @@ class RevisionClientNetworkSystem extends ClientNetworkSystem {
     protected onNewEntity(): void {}
 
     protected onDeletedEntity(): void {}
+
+    protected override shouldYieldServerWork(): boolean {
+        return this.budgetServerWork;
+    }
 }
 
 describe("client snapshot revisions", () => {
+    it("resumes a large server snapshot across frame budgets", async () => {
+        const originalWebSocket = globalThis.WebSocket;
+        Object.assign(globalThis, { WebSocket: FakeBrowserWebSocket });
+        const prefabName = "budgeted-client-replica-spec";
+        PrefabManager.set(
+            prefabName,
+            new Entity({ components: [new Transform()] })
+        );
+
+        try {
+            const manager = new EcsManager();
+            const system = new RevisionClientNetworkSystem();
+            system.budgetServerWork = true;
+            await manager.addSystem(system);
+            const socket = FakeBrowserWebSocket.instance!;
+            socket.open();
+            const snapshot = new NetworkSnapshot();
+            snapshot.revision = 1;
+            ["one", "two", "three"].forEach((id) => {
+                snapshot.entities.set(
+                    id,
+                    new SerializedNetworkEntity(
+                        id,
+                        new Map(),
+                        false,
+                        [],
+                        prefabName
+                    )
+                );
+            });
+            socket.receive(snapshot);
+
+            system.loop([], []);
+            expect(manager.entities.map(({ id }) => id)).to.include("one");
+            expect(manager.entities.map(({ id }) => id)).not.to.include("two");
+            system.loop([], []);
+            expect(manager.entities.map(({ id }) => id)).to.include("two");
+            expect(manager.entities.map(({ id }) => id)).not.to.include(
+                "three"
+            );
+            system.loop([], []);
+            expect(manager.entities.map(({ id }) => id)).to.include("three");
+            expect(JSON.parse(socket.sent.at(-1)!).ackRevision).to.equal(1);
+        } finally {
+            Object.assign(globalThis, { WebSocket: originalWebSocket });
+            FakeBrowserWebSocket.instance = undefined;
+        }
+    });
+
     it("increments payload revisions and replays movement newer than the server acknowledgement", async () => {
         const originalWebSocket = globalThis.WebSocket;
         Object.assign(globalThis, { WebSocket: FakeBrowserWebSocket });
