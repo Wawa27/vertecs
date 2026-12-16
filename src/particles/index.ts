@@ -11,3 +11,5 @@ export {
     ParticleAttractorComponent,
     ParticleAttractorSystem,
 };
+
+export type { ParticleOptions } from "./particle.component";

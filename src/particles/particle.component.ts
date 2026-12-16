@@ -2,81 +2,89 @@ import { Vec3 } from "ts-gl-matrix";
 import { Component } from "../core";
 
 export type ParticleOptions = {
-    getDirection: () => Vec3;
     startScale: number;
     endScale: number;
+    /** Lifetime and initial age in milliseconds. */
     lifeTime: number;
     timeAlive: number;
     colors: Vec3[];
-};
+    /** Optional linear fade. The material must belong to this particle. */
+    startOpacity?: number;
+    endOpacity?: number;
+} & (
+    | {
+          /** Legacy per-tick displacement, in parent space. */
+          getDirection: () => Vec3;
+          getVelocity?: never;
+      }
+    | {
+          /** Initial velocity in parent-space units per second, sampled for each clone. */
+          getVelocity: () => Vec3;
+          getDirection?: never;
+          /** Downward acceleration along -Y, in units per second squared. */
+          gravity?: number;
+          /** Exponential velocity decay rate, in inverse seconds. */
+          drag?: number;
+          /** Orient the local +Y axis along the velocity. Defaults to true for streaks. */
+          alignToVelocity?: boolean;
+          /** Stretch a unit-radius mesh behind its tip by this much travel time. */
+          stretchMs?: number;
+      }
+);
 
 export default class ParticleComponent extends Component {
-    #startScale: number;
+    readonly #options: ParticleOptions;
 
-    #endScale: number;
+    public readonly direction: Vec3;
 
-    #direction: Vec3;
+    public readonly velocity?: Vec3;
 
-    #lifeTime: number;
+    public readonly gravity: number;
 
-    #timeAlive: number;
+    public readonly drag: number;
 
-    #colors: Vec3[];
+    public readonly alignToVelocity: boolean;
 
-    readonly #getDirection: () => Vec3;
+    public readonly stretchMs: number;
+
+    public readonly startOpacity?: number;
+
+    public readonly endOpacity?: number;
+
+    public readonly startScale: number;
+
+    public readonly endScale: number;
+
+    public lifeTime: number;
+
+    public readonly colors: Vec3[];
+
+    public timeAlive: number;
 
     public constructor(options: ParticleOptions) {
         super();
-
-        this.#startScale = options.startScale;
-        this.#endScale = options.endScale;
-        this.#direction = options.getDirection();
-        this.#lifeTime = options.lifeTime;
-        this.#timeAlive = options.timeAlive;
-        this.#colors = options.colors;
-        this.#getDirection = options.getDirection;
-    }
-
-    public get colors(): Vec3[] {
-        return this.#colors;
-    }
-
-    public get lifeTime(): number {
-        return this.#lifeTime;
-    }
-
-    public set lifeTime(lifeTime: number) {
-        this.#lifeTime = lifeTime;
-    }
-
-    public get timeAlive(): number {
-        return this.#timeAlive;
-    }
-
-    public set timeAlive(timeAlive: number) {
-        this.#timeAlive = timeAlive;
-    }
-
-    public get direction(): Vec3 {
-        return this.#direction;
-    }
-
-    public get startScale(): number {
-        return this.#startScale;
-    }
-
-    public get endScale(): number {
-        return this.#endScale;
+        this.#options = { ...options };
+        this.startScale = options.startScale;
+        this.endScale = options.endScale;
+        this.lifeTime = options.lifeTime;
+        this.timeAlive = options.timeAlive;
+        this.colors = options.colors;
+        this.startOpacity = options.startOpacity;
+        this.endOpacity = options.endOpacity;
+        this.direction = options.getDirection?.() ?? new Vec3();
+        const motion = options.getVelocity ? options : undefined;
+        this.velocity = motion && Vec3.clone(motion.getVelocity());
+        this.gravity = motion?.gravity ?? 0;
+        this.drag = Math.max(0, motion?.drag ?? 0);
+        this.stretchMs = Math.max(0, motion?.stretchMs ?? 0);
+        this.alignToVelocity = motion?.alignToVelocity ?? this.stretchMs > 0;
     }
 
     public clone(): ParticleComponent {
         return new ParticleComponent({
-            getDirection: this.#getDirection,
-            startScale: this.#startScale,
-            endScale: this.#endScale,
+            ...this.#options,
             lifeTime: this.lifeTime,
             timeAlive: 0,
-            colors: this.#colors,
         });
     }
 }

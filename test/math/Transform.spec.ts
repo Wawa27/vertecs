@@ -23,6 +23,24 @@ describe("Transform", () => {
         assert.deepEqual(transform.scaling, scaling);
     });
 
+    it("keeps world rotation independent of stretch, including under a rotated parent", () => {
+        const parent = new Transform();
+        const child = new Transform();
+        quat.rotateX(parent.rotation, quat.create(), Math.PI / 3);
+        quat.rotateZ(child.rotation, quat.create(), Math.PI / 4);
+        child.setScale([0.1, 1, 0.1]);
+        assert.deepEqual(child.getWorldRotation(), child.rotation);
+        child.parent = parent;
+        const expected = quat.multiply(
+            quat.create(),
+            parent.rotation,
+            child.rotation
+        );
+        assert.deepEqual(child.getWorldRotation(), expected);
+        child.setScale([0.02, 0.8, 0.02]);
+        assert.deepEqual(child.getWorldRotation(), expected);
+    });
+
     it("should translate correctly", () => {
         const transform = new Transform();
         const translation = vec3.fromValues(1, 2, 3);

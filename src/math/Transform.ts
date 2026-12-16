@@ -322,7 +322,16 @@ export default class Transform extends Component {
         }
 
         Mat4.getTranslation(this.#worldPosition, this.modelToWorldMatrix);
-        Mat4.getRotation(this.#worldRotation, this.modelToWorldMatrix);
+        // Compose rotations directly so non-uniform scale cannot distort the quaternion.
+        if (parent) {
+            Quat.multiply(
+                this.#worldRotation,
+                parent.#worldRotation,
+                this.rotation
+            );
+        } else {
+            Quat.copy(this.#worldRotation, this.rotation);
+        }
         Mat4.getScaling(this.#worldScale, this.modelToWorldMatrix);
         this.dirty = false;
         this.#worldRevision = ++Transform.#nextWorldRevision;
