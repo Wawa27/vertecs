@@ -26,3 +26,7 @@ export {
     NetworkSphereBody,
 };
 export * from "./network";
+export {
+    default as ColliderComponent,
+    type ColliderShape,
+} from "./collider.component";

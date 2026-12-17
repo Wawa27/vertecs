@@ -176,6 +176,10 @@ export default class RapierSystem extends System<[RapierComponent, Transform]> {
             .setRestitution(options.restitution ?? 0);
         if (options.colliderOffset)
             collider.setTranslation(...options.colliderOffset);
+        if (options.type !== "trimesh" && options.colliderRotation) {
+            const [x, y, z, w] = options.colliderRotation;
+            collider.setRotation({ x, y, z, w });
+        }
         if (options.collisionGroups !== undefined)
             collider.setCollisionGroups(options.collisionGroups);
         if (options.contactForceEvents)

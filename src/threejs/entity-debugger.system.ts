@@ -15,6 +15,10 @@ export default class EntityDebuggerSystem extends KeyboardInputSystem {
         this.#entities = new Set();
     }
 
+    public get visible(): boolean {
+        return this.#visible;
+    }
+
     public onEntityEligible(entity: Entity): void {
         this.#entities.add(entity);
     }

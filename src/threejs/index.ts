@@ -45,3 +45,4 @@ export {
     ThreeShaderComponent,
     ThreeShaderSystem,
 };
+export { default as ColliderDebugSystem } from "./collider-debug.system";

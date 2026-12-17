@@ -1,10 +1,9 @@
 import type { RigidBody } from "@dimforge/rapier3d-compat";
+import type { ColliderShape } from "../physics/collider.component";
 import { Component } from "../core";
 
 type RapierShape =
-    | { type: "box"; size: [number, number, number] }
-    | { type: "sphere"; size: [number] }
-    | { type: "cylinder"; size: [number, number]; cylinderSides?: number }
+    | ColliderShape
     | { type: "trimesh"; vertices: Float32Array; indices: Uint32Array };
 
 /** Dimensions are in world units; box sizes and cylinder heights are full lengths. */
