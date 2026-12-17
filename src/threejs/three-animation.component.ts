@@ -1,7 +1,19 @@
 import { AnimationAction, AnimationClip, AnimationMixer } from "three";
 import { Component, Entity } from "../core";
+import type { SerializedComponent } from "../io";
 import ThreeObject3DComponent from "./three-object3D.component";
 import TransitionMixer from "./TransitionMixer";
+
+type PlaybackSettings = Partial<
+    Pick<
+        ThreeAnimationComponent,
+        | "crossfadeSeconds"
+        | "poseReleases"
+        | "clipSpeeds"
+        | "instantTransitions"
+        | "syncPhases"
+    >
+>;
 
 export default class ThreeAnimationComponent extends Component {
     #mixer?: TransitionMixer;
@@ -15,6 +27,27 @@ export default class ThreeAnimationComponent extends Component {
         to: string;
         seconds: number;
     }[] = [];
+
+    public clipSpeeds: Readonly<Record<string, number>> = {};
+
+    public instantTransitions: readonly string[] = [];
+
+    /** Let the animation driver align playback to externally timed phases. */
+    public syncPhases = false;
+
+    public applySettings(settings: PlaybackSettings): void {
+        this.crossfadeSeconds =
+            settings.crossfadeSeconds ?? this.crossfadeSeconds;
+        this.poseReleases = settings.poseReleases ?? this.poseReleases;
+        this.clipSpeeds = settings.clipSpeeds ?? this.clipSpeeds;
+        this.instantTransitions =
+            settings.instantTransitions ?? this.instantTransitions;
+        this.syncPhases = settings.syncPhases ?? this.syncPhases;
+    }
+
+    public deserialize({ data }: SerializedComponent<PlaybackSettings>): void {
+        if (data) this.applySettings(data);
+    }
 
     #clips?: AnimationClip[];
 
@@ -98,7 +131,14 @@ export default class ThreeAnimationComponent extends Component {
             return;
         }
 
+        if (this.instantTransitions.includes(animationName)) {
+            this.#mixer!.stopTransition();
+            this.#mixer!.stopAllAction();
+            this.#currentAnimations = undefined;
+        }
         this.#playActions(actions, startAt, 0.2);
+        const speed = this.clipSpeeds[animationName] ?? 1;
+        actions.forEach((action) => action.setEffectiveTimeScale(speed));
     }
 
     public playAnimationLayers(
@@ -205,8 +245,7 @@ export default class ThreeAnimationComponent extends Component {
 
     public clone(): Component {
         const copy = new ThreeAnimationComponent();
-        copy.crossfadeSeconds = this.crossfadeSeconds;
-        copy.poseReleases = this.poseReleases;
+        copy.applySettings(this);
         return copy;
     }
 }

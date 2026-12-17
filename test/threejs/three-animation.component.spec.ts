@@ -10,6 +10,42 @@ import ThreeAnimationComponent from "../../src/threejs/three-animation.component
 import ThreeObject3DComponent from "../../src/threejs/three-object3D.component";
 
 describe("ThreeAnimationComponent", () => {
+    it("clones prefab playback settings and cuts through an active crossfade", () => {
+        const template = new ThreeAnimationComponent();
+        template.deserialize({
+            className: "ThreeAnimationComponent",
+            data: {
+                crossfadeSeconds: 0.4,
+                syncPhases: true,
+                clipSpeeds: { Run: 2 },
+                instantTransitions: ["Land"],
+            },
+        });
+        const animation = template.clone() as ThreeAnimationComponent;
+        const root = new Object3D();
+        root.animations = ["Idle", "Run", "Land"].map(
+            (name) => new AnimationClip(name, 2, [])
+        );
+        const entity = new Entity({ components: [animation] });
+        entity.addComponent(new ThreeObject3DComponent(root));
+        assert.isTrue(animation.syncPhases);
+        assert.isUndefined(template.mixer);
+        animation.playAnimation("Idle");
+        const idle = animation.currentAnimation![0];
+        animation.playAnimation("Run");
+        const run = animation.currentAnimation![0];
+        animation.mixer!.update(0.1);
+        assert.closeTo(run.time, 0.2, 1e-6);
+        assert.isAbove(idle.getEffectiveWeight(), 0);
+        animation.playAnimation("Land");
+        const land = animation.currentAnimation![0];
+        animation.mixer!.update(0.1);
+        assert.isFalse(idle.isRunning());
+        assert.isFalse(run.isRunning());
+        assert.equal(land.getEffectiveWeight(), 1);
+        assert.closeTo(land.time, 0.1, 1e-6);
+    });
+
     it("crossfades the rendered pose without jumping on entry or reversal", () => {
         const root = new Object3D();
         root.animations = [0, 8].map(

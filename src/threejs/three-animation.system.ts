@@ -14,7 +14,7 @@ export default class ThreeAnimationSystem extends System<
         components: [ThreeAnimationComponent, Animation]
     ) {
         const [threeAnimation, animation] = components;
-        threeAnimation.playAnimation(animation.name);
+        if (threeAnimation.mixer) threeAnimation.playAnimation(animation.name);
     }
 
     public onEntityNoLongerEligible(
