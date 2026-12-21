@@ -9,7 +9,9 @@ import {
     SetupCommand,
     Transform,
 } from "../../src";
-import NetworkSnapshot from "../../src/network/NetworkSnapshot";
+import NetworkSnapshot, {
+    CLIENT_READY,
+} from "../../src/network/NetworkSnapshot";
 import SerializedNetworkEntity from "../../src/network/SerializedNetworkEntity";
 
 class FakeBrowserWebSocket {
@@ -114,9 +116,73 @@ describe("client snapshot revisions", () => {
             expect(manager.entities.map(({ id }) => id)).not.to.include(
                 "three"
             );
+            expect(socket.sent).to.have.length(0);
             system.loop([], []);
             expect(manager.entities.map(({ id }) => id)).to.include("three");
-            expect(JSON.parse(socket.sent.at(-1)!).ackRevision).to.equal(1);
+            expect(socket.sent).to.deep.equal([CLIENT_READY]);
+            socket.receive(snapshot);
+            const next = new NetworkSnapshot();
+            next.revision = 2;
+            socket.receive(next);
+            system.loop([], []);
+            expect(socket.sent).to.deep.equal([CLIENT_READY]);
+        } finally {
+            Object.assign(globalThis, { WebSocket: originalWebSocket });
+            FakeBrowserWebSocket.instance = undefined;
+        }
+    });
+
+    it("sends commands with their movement during a partial world update", async () => {
+        const originalWebSocket = globalThis.WebSocket;
+        Object.assign(globalThis, { WebSocket: FakeBrowserWebSocket });
+
+        try {
+            const system = new RevisionClientNetworkSystem();
+            const manager = new EcsManager();
+            await manager.addSystem(system);
+            const webSocket = FakeBrowserWebSocket.instance!;
+            webSocket.open();
+
+            const entity = new Entity({ id: "player" });
+            const isNetworked = new IsNetworked("client");
+            const networkTransform = new NetworkTransform();
+            entity.addComponent(isNetworked);
+            entity.addComponent(networkTransform);
+            manager.addEntity(entity);
+
+            const setup = new NetworkSnapshot();
+            setup.revision = 1;
+            setup.commands.push(new SetupCommand("client").serialize());
+            webSocket.receive(setup);
+            system.loop([[isNetworked]], [entity]);
+            webSocket.sent.length = 0;
+
+            networkTransform.serialize();
+            const transform = entity.getComponent(Transform)!;
+            system.budgetServerWork = true;
+            const update = new NetworkSnapshot();
+            update.revision = 2;
+            ["one", "two", "three"].forEach((id) => {
+                manager.createEntity({ id });
+                update.entities.set(
+                    id,
+                    new SerializedNetworkEntity(id, new Map(), false, [])
+                );
+            });
+            webSocket.receive(update);
+            system.sendCommand(new SetupCommand("queued"));
+
+            for (let x = 1; x <= 3; x++) {
+                transform.setWorldPosition([x, 0, 0]);
+                system.loop([[isNetworked]], [entity]);
+                expect(webSocket.sent).to.have.length(x);
+                const sent = JSON.parse(webSocket.sent[x - 1]);
+                expect(sent.revision).to.equal(x);
+                expect(sent.commands).to.have.length(x === 1 ? 1 : 0);
+                expect(
+                    sent.entities[0][1].components[0][1].data.position[0]
+                ).to.equal(x);
+            }
         } finally {
             Object.assign(globalThis, { WebSocket: originalWebSocket });
             FakeBrowserWebSocket.instance = undefined;
@@ -205,7 +271,7 @@ describe("client snapshot revisions", () => {
                 1.55,
                 0.00001
             );
-            expect(JSON.parse(webSocket.sent.at(-1)!).revision).to.equal(0);
+            expect(webSocket.sent).to.have.length(2);
         } finally {
             Object.assign(globalThis, { WebSocket: originalWebSocket });
             FakeBrowserWebSocket.instance = undefined;

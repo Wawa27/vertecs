@@ -3,7 +3,7 @@ import type {
     ComponentClassConstructor,
 } from "../../core/Component";
 import Entity from "../../core/Entity";
-import NetworkSnapshot from "../NetworkSnapshot";
+import NetworkSnapshot, { CLIENT_READY } from "../NetworkSnapshot";
 import SerializedNetworkEntity from "../SerializedNetworkEntity";
 import IsNetworked from "../is-networked.component";
 import PrefabManager from "../../utils/prefabs/PrefabManager";
@@ -64,8 +64,6 @@ export default abstract class ClientNetworkSystem extends NetworkSystem {
 
     #lastAckedClientRevision: number;
 
-    #acknowledgementPending: boolean;
-
     #applyingServerSnapshot?: ApplyingServerSnapshot;
 
     protected constructor(
@@ -86,14 +84,15 @@ export default abstract class ClientNetworkSystem extends NetworkSystem {
         this.#lastAppliedServerRevision = 0;
         this.#nextClientRevision = 1;
         this.#lastAckedClientRevision = 0;
-        this.#acknowledgementPending = false;
         this.#applyingServerSnapshot = undefined;
     }
 
     protected onSocketOpen(_socket: WebSocket): void {}
+
     protected consumeFrame(_data: string): boolean {
         return false;
     }
+
     protected closeSocket(code?: number): void {
         const socket = this.#webSocket;
         this.#endSession(code);
@@ -127,7 +126,6 @@ export default abstract class ClientNetworkSystem extends NetworkSystem {
                     return;
                 }
                 if (snapshot.revision <= this.#lastAppliedServerRevision) {
-                    this.#acknowledgementPending = true;
                     return;
                 }
                 this.#pendingServerSnapshots.set(snapshot.revision, snapshot);
@@ -157,7 +155,6 @@ export default abstract class ClientNetworkSystem extends NetworkSystem {
         this.#lastAppliedServerRevision = 0;
         this.#nextClientRevision = 1;
         this.#lastAckedClientRevision = 0;
-        this.#acknowledgementPending = false;
         this.#applyingServerSnapshot = undefined;
         if (hadSession) this.onDisconnect(code);
     }
@@ -171,9 +168,7 @@ export default abstract class ClientNetworkSystem extends NetworkSystem {
     ): void {
         this.#applyServerWork();
 
-        if (!this.#connected || this.#applyingServerSnapshot) {
-            return;
-        }
+        if (!this.#connected || this.#lastAppliedServerRevision === 0) return;
 
         const deltaSnapshot = new NetworkSnapshot();
         const pendingUpdates: PendingClientComponentUpdate[] = [];
@@ -188,27 +183,12 @@ export default abstract class ClientNetworkSystem extends NetworkSystem {
         this.#pendingUpdatesBeingSerialized = undefined;
 
         deltaSnapshot.commands = this.$clientSnapshot.commands;
-        const hasClientPayload =
-            deltaSnapshot.entities.size > 0 ||
-            deltaSnapshot.commands.length > 0;
-
-        if (!hasClientPayload && !this.#acknowledgementPending) {
-            return;
-        }
-
-        if (hasClientPayload) {
-            deltaSnapshot.revision = this.#nextClientRevision;
-            this.#pendingClientUpdates.set(
-                this.#nextClientRevision,
-                pendingUpdates
-            );
-            this.#nextClientRevision += 1;
-        }
-        deltaSnapshot.ackRevision = this.#lastAppliedServerRevision;
-
         this.$clientSnapshot.commands = [];
-        this.#acknowledgementPending = false;
+        if (!deltaSnapshot.entities.size && !deltaSnapshot.commands.length)
+            return;
 
+        deltaSnapshot.revision = this.#nextClientRevision++;
+        this.#pendingClientUpdates.set(deltaSnapshot.revision, pendingUpdates);
         this.#webSocket?.send(JSON.stringify(deltaSnapshot));
     }
 
@@ -238,7 +218,8 @@ export default abstract class ClientNetworkSystem extends NetworkSystem {
             if (applying.revision !== undefined) {
                 this.#pendingServerSnapshots.delete(applying.revision);
                 this.#lastAppliedServerRevision = applying.revision;
-                this.#acknowledgementPending = true;
+                if (applying.revision === 1)
+                    this.#webSocket?.send(CLIENT_READY);
             }
             this.#applyingServerSnapshot = undefined;
             if (appliedEntity && this.shouldYieldServerWork()) return;

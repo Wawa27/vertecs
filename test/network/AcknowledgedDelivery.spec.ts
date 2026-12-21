@@ -2,7 +2,9 @@ import { expect } from "chai";
 import type { WebSocket } from "ws";
 import { Component, EcsManager } from "../../src/core";
 import SerializedNetworkEntity from "../../src/network/SerializedNetworkEntity";
-import NetworkSnapshot from "../../src/network/NetworkSnapshot";
+import NetworkSnapshot, {
+    CLIENT_READY,
+} from "../../src/network/NetworkSnapshot";
 import NetworkComponent from "../../src/network/network.component";
 import ClientHandler from "../../src/network/server/ClientHandler";
 import ServerNetworkSystem from "../../src/network/server/ServerNetworkSystem";
@@ -23,14 +25,10 @@ class FakeWebSocket {
         this.sent.push(data);
     }
 
-    public receive(snapshot: NetworkSnapshot): void {
-        this.#listeners
-            .get("message")
-            ?.forEach((listener) => listener(JSON.stringify(snapshot)));
-    }
-
-    public clear(): void {
-        this.sent.length = 0;
+    public receive(snapshot: NetworkSnapshot | string): void {
+        const raw =
+            typeof snapshot === "string" ? snapshot : JSON.stringify(snapshot);
+        this.#listeners.get("message")?.forEach((listener) => listener(raw));
     }
 }
 
@@ -94,18 +92,33 @@ function createEntity(value: number): SerializedNetworkEntity {
     );
 }
 
-function acknowledge(
-    handler: ClientHandler,
-    webSocket: FakeWebSocket,
-    revision: number
-): void {
-    const acknowledgement = new NetworkSnapshot();
-    acknowledgement.ackRevision = revision;
-    webSocket.receive(acknowledgement);
-    handler.processClientSnapshot();
-}
+describe("WebSocket delivery", () => {
+    it("signals client readiness once per connection after sending a snapshot", () => {
+        class Handler extends ClientHandler {
+            public calls = 0;
 
-describe("acknowledged server delivery", () => {
+            protected override onClientReady(): void {
+                this.calls++;
+            }
+        }
+
+        const server = new ServerNetworkSystem([], Handler);
+        for (let i = 0; i < 2; i++) {
+            const socket = new FakeWebSocket();
+            const handler = new Handler(
+                new EcsManager(),
+                socket as unknown as WebSocket,
+                server
+            );
+            socket.receive(CLIENT_READY);
+            handler.updateClient();
+            expect(handler.calls).to.equal(0);
+            socket.receive(CLIENT_READY);
+            socket.receive(CLIENT_READY);
+            expect(handler.calls).to.equal(1);
+        }
+    });
+
     it("sends a live replica when a player rejoins within the removal tick", () => {
         const { handler, webSocket } = createHandler();
         const removed = createEntity(1);
@@ -192,56 +205,19 @@ describe("acknowledged server delivery", () => {
         }
     });
 
-    it("retains an update independently for each client until it is acknowledged", () => {
-        const clientA = createHandler();
-        const clientB = createHandler();
-        const entity = createEntity(20);
-
-        clientA.handler.sendEntity(entity);
-        clientB.handler.sendEntity(entity);
-        clientA.handler.updateClient();
-        clientB.handler.updateClient();
-
-        expect(clientA.webSocket.sent).to.have.length(1);
-        expect(clientB.webSocket.sent).to.have.length(1);
-        expect(JSON.parse(clientA.webSocket.sent[0]).revision).to.equal(1);
-        expect(JSON.parse(clientB.webSocket.sent[0]).revision).to.equal(1);
-
-        acknowledge(clientA.handler, clientA.webSocket, 1);
-        clientA.webSocket.clear();
-        clientB.webSocket.clear();
-
-        clientA.handler.updateClient();
-        clientB.handler.updateClient();
-
-        expect(clientA.webSocket.sent).to.have.length(0);
-        expect(clientB.webSocket.sent).to.have.length(1);
-        expect(JSON.parse(clientB.webSocket.sent[0]).revision).to.equal(1);
-    });
-
-    it("does not let an old acknowledgement discard a newer update", () => {
+    it("sends each revision once without client acknowledgements", () => {
         const { handler, webSocket } = createHandler();
-
         handler.sendEntity(createEntity(20));
+        handler.updateClient();
         handler.updateClient();
         handler.sendEntity(createEntity(21));
         handler.updateClient();
-
-        acknowledge(handler, webSocket, 1);
-        webSocket.clear();
         handler.updateClient();
 
-        expect(webSocket.sent).to.have.length(1);
-        const remainingSnapshot = JSON.parse(webSocket.sent[0]);
-        expect(remainingSnapshot.revision).to.equal(2);
-        expect(
-            remainingSnapshot.entities[0][1].components[0][1].data.value
-        ).to.equal(21);
-
-        acknowledge(handler, webSocket, 2);
-        webSocket.clear();
-        handler.updateClient();
-
-        expect(webSocket.sent).to.have.length(0);
+        const frames = webSocket.sent.map((data) => JSON.parse(data));
+        expect(frames.map((frame) => frame.revision)).to.deep.equal([1, 2]);
+        expect(frames[1].entities[0][1].components[0][1].data.value).to.equal(
+            21
+        );
     });
 });

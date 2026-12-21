@@ -29,6 +29,29 @@ class MixedComponentServerNetworkSystem extends ServerNetworkSystem {
 }
 
 describe("independent server snapshots", () => {
+    it("includes full metadata without consuming pending movement deltas", () => {
+        const entity = new Entity();
+        const network = new NetworkTransform();
+        network.ownerId = "player";
+        entity.addComponent(network);
+        const server = new TestServerNetworkSystem();
+        server.snapshot(entity);
+        const full = () =>
+            server
+                .serializeFullEntity(entity)
+                ?.components.get("NetworkTransform");
+        assert.equal(full()?.ownerId, "player");
+        assert.isUndefined(server.snapshot(entity));
+        entity.getComponent(Transform)!.setWorldPosition([10, 0, 0]);
+        assert.deepEqual(full()?.data.position, [10, 0, 0]);
+        assert.deepEqual(
+            server.snapshot(entity)?.components.get("NetworkTransform")?.data
+                .position,
+            [10, 0, 0]
+        );
+        assert.isUndefined(server.snapshot(entity));
+    });
+
     it("tracks dirty updates independently per server", () => {
         const entity = new Entity();
         const networkTransform = new NetworkTransform();

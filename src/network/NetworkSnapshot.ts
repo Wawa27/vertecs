@@ -1,6 +1,8 @@
 import SerializedNetworkEntity from "./SerializedNetworkEntity";
 import type { SerializedCommand } from "./commands";
 
+export const CLIENT_READY = "client-ready";
+
 export default class NetworkSnapshot {
     #revision: number;
 

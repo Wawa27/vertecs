@@ -149,8 +149,22 @@ export default class ServerNetworkSystem extends NetworkSystem {
         }
     }
 
+    /** Build a complete private snapshot without advancing the shared delta cache. */
+    public serializeFullEntity(
+        entity: Entity
+    ): SerializedNetworkEntity | undefined {
+        return this.#serializeEntity(entity, true);
+    }
+
     protected serializeEntity(
         entity: Entity
+    ): SerializedNetworkEntity | undefined {
+        return this.#serializeEntity(entity, false);
+    }
+
+    #serializeEntity(
+        entity: Entity,
+        full: boolean
     ): SerializedNetworkEntity | undefined {
         const serializedEntity = new SerializedNetworkEntity(
             entity.id,
@@ -176,9 +190,9 @@ export default class ServerNetworkSystem extends NetworkSystem {
         // Loop through all the network components and check if they should be updated.
         // If they should be updated, serialize them and add them to the serialized entity.
         networkComponents.forEach((serializableComponent) => {
-            const serializedData = this.serializeComponent(
-                serializableComponent
-            );
+            const serializedData = full
+                ? serializableComponent.serialize(true)
+                : this.serializeComponent(serializableComponent);
             if (serializedData) {
                 const componentName = serializableComponent.constructor.name;
                 serializedEntity.components.set(componentName, serializedData);

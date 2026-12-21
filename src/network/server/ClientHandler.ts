@@ -1,6 +1,6 @@
 import { WebSocket } from "ws";
 import { EcsManager, Entity } from "../../core";
-import NetworkSnapshot from "../NetworkSnapshot";
+import NetworkSnapshot, { CLIENT_READY } from "../NetworkSnapshot";
 import SerializedNetworkEntity from "../SerializedNetworkEntity";
 import NetworkComponent, {
     SerializedNetworkComponent,
@@ -24,11 +24,9 @@ export default class ClientHandler {
 
     #stagingSnapshot: NetworkSnapshot;
 
-    readonly #sentHistory: Map<number, string>;
-
     #nextServerRevision: number;
 
-    #lastAckedServerRevision: number;
+    #clientReady = false;
 
     #lastProcessedClientRevision: number;
 
@@ -45,15 +43,22 @@ export default class ClientHandler {
         this.$webSocket = webSocket;
         this.#clientSnapshots = [];
         this.$webSocket.on("message", (data: any) => {
+            const raw = data.toString();
+            if (raw === CLIENT_READY) {
+                if (!this.#clientReady && this.#nextServerRevision > 1) {
+                    this.#clientReady = true;
+                    this.onClientReady();
+                }
+                return;
+            }
+            if (!this.canReceiveSnapshot()) return;
             this.#clientSnapshots.push(
-                JSON.parse(data.toString(), NetworkSnapshot.reviver)
+                JSON.parse(raw, NetworkSnapshot.reviver)
             );
         });
         this.#forceUpdate = true;
         this.#stagingSnapshot = new NetworkSnapshot();
-        this.#sentHistory = new Map();
         this.#nextServerRevision = 1;
-        this.#lastAckedServerRevision = 0;
         this.#lastProcessedClientRevision = 0;
         this.#clientAcknowledgementPending = false;
         this.#serverNetworkSystem = serverNetworkSystem;
@@ -112,19 +117,13 @@ export default class ClientHandler {
             this.#stagingSnapshot.ackRevision =
                 this.#lastProcessedClientRevision;
             this.#stagingSnapshot.timestamp = Date.now();
-            this.#sentHistory.set(
-                this.#nextServerRevision,
-                JSON.stringify(this.#stagingSnapshot)
-            );
+            this.webSocket.send(JSON.stringify(this.#stagingSnapshot));
             this.#nextServerRevision += 1;
             this.#stagingSnapshot = new NetworkSnapshot();
             this.#clientAcknowledgementPending = false;
         }
 
         this.#forceUpdate = false;
-        this.#sentHistory.forEach((snapshot) => {
-            this.webSocket.send(snapshot);
-        });
     }
 
     public processClientSnapshot(): void {
@@ -132,8 +131,6 @@ export default class ClientHandler {
         this.#clientSnapshots = [];
 
         snapshots.forEach((snapshot) => {
-            this.#acknowledge(snapshot.ackRevision ?? 0);
-
             const hasClientPayload =
                 snapshot.entities.size > 0 || snapshot.commands.length > 0;
             if (!hasClientPayload) {
@@ -158,31 +155,13 @@ export default class ClientHandler {
         });
     }
 
-    #acknowledge(revision: number): void {
-        if (!Number.isSafeInteger(revision) || revision < 1) {
-            return;
-        }
+    /** Called once when the client reports applying the initial snapshot. */
+    protected onClientReady(): void {}
 
-        const highestSentRevision = this.#nextServerRevision - 1;
-        const acknowledgedRevision = Math.min(revision, highestSentRevision);
-
-        if (acknowledgedRevision <= this.#lastAckedServerRevision) {
-            return;
-        }
-
-        for (
-            let sentRevision = this.#lastAckedServerRevision + 1;
-            sentRevision <= acknowledgedRevision;
-            sentRevision += 1
-        ) {
-            this.#sentHistory.delete(sentRevision);
-        }
-        if (this.#lastAckedServerRevision === 0)
-            this.onFirstSnapshotAcknowledged();
-        this.#lastAckedServerRevision = acknowledgedRevision;
+    /** Check eligibility at receipt, before a later ready frame can change it. */
+    protected canReceiveSnapshot(): boolean {
+        return true;
     }
-
-    protected onFirstSnapshotAcknowledged(): void {}
 
     protected canUpdateComponent(_entity: Entity, _className: string): boolean {
         return true;
