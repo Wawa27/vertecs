@@ -1,5 +1,5 @@
 import { WebSocket } from "ws";
-import { EcsManager } from "../../core";
+import { EcsManager, Entity } from "../../core";
 import ClientHandler from "./ClientHandler";
 import SerializedNetworkEntity from "../SerializedNetworkEntity";
 import ServerNetworkSystem from "./ServerNetworkSystem";
@@ -20,12 +20,16 @@ import ServerNetworkSystem from "./ServerNetworkSystem";
 export default class AoiClientHandler extends ClientHandler {
     #relevantEntityIds: Set<string>;
 
+    /** Origin for distance-limited commands. Can be a separate controlled entity. */
+    public observerEntity: Entity;
+
     public constructor(
         ecsManager: EcsManager,
         webSocket: WebSocket,
         serverNetworkSystem: ServerNetworkSystem
     ) {
         super(ecsManager, webSocket, serverNetworkSystem);
+        this.observerEntity = this.clientEntity;
         this.#relevantEntityIds = new Set();
     }
 

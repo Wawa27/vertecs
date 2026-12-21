@@ -1,6 +1,8 @@
 import { WebSocket } from "ws";
 import { EcsManager, Entity } from "../../core";
 import type { ComponentClass } from "../../core/Component";
+import { Transform } from "../../math";
+import type Command from "../commands/Command";
 import IsNetworked from "../is-networked.component";
 import CommandRegistry from "../commands/CommandRegistry";
 import ServerNetworkSystem from "./ServerNetworkSystem";
@@ -22,6 +24,8 @@ type AoiClientHandlerConstructor = new (
  * destroyed.
  */
 export default class AoiServerNetworkSystem extends ServerNetworkSystem {
+    readonly #networkedEntities = new Map<string, Entity>();
+
     public constructor(
         allowedNetworkComponents: ComponentClass[],
         clientHandlerConstructor: AoiClientHandlerConstructor,
@@ -39,6 +43,57 @@ export default class AoiServerNetworkSystem extends ServerNetworkSystem {
     }
 
     /**
+     * Send to clients that already observe the entity. With a radius, both
+     * endpoints need world positions and the boundary is inclusive.
+     */
+    public broadcastToObservers(
+        entityId: string,
+        command: Command,
+        maxDistance?: number
+    ): void {
+        const target = this.#networkedEntities.get(entityId);
+        if (!target) return;
+        if (
+            maxDistance !== undefined &&
+            (!Number.isFinite(maxDistance) || maxDistance < 0)
+        )
+            return;
+        const origin =
+            maxDistance === undefined
+                ? undefined
+                : target.getComponent(Transform)?.getWorldPosition();
+        if (maxDistance !== undefined && !origin) return;
+        const radiusSquared =
+            maxDistance === undefined ? Infinity : maxDistance ** 2;
+
+        this.$clientHandlers.forEach((client) => {
+            if (
+                !(client instanceof AoiClientHandler) ||
+                !client.isEntityRelevant(entityId)
+            )
+                return;
+            if (origin) {
+                const observer = client.observerEntity
+                    .getComponent(Transform)
+                    ?.getWorldPosition();
+                if (!observer) return;
+                const distanceSquared = origin.squaredDistance(observer);
+                if (
+                    !Number.isFinite(distanceSquared) ||
+                    distanceSquared > radiusSquared
+                )
+                    return;
+            }
+            client.sendCommand(command);
+        });
+    }
+
+    public override async onStop(): Promise<void> {
+        this.#networkedEntities.clear();
+        await super.onStop();
+    }
+
+    /**
      * Returns the entity ids a given client should currently receive.
      * Default: every networked entity (no AOI filtering). Override to cull.
      */
@@ -53,6 +108,7 @@ export default class AoiServerNetworkSystem extends ServerNetworkSystem {
         entity: Entity,
         components: [IsNetworked]
     ) {
+        this.#networkedEntities.set(entity.id, entity);
         // Store new networked entities immediately so their initial snapshot
         // is available to clients entering their AOI.
         if (!this.gameState.entities.has(entity.id)) {
@@ -70,6 +126,7 @@ export default class AoiServerNetworkSystem extends ServerNetworkSystem {
         entity: Entity,
         components: [IsNetworked]
     ) {
+        this.#networkedEntities.delete(entity.id);
         const networkEntity = this.gameState.entities.get(entity.id);
 
         if (networkEntity) {

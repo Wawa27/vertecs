@@ -30,3 +30,4 @@ export {
     default as ColliderComponent,
     type ColliderShape,
 } from "./collider.component";
+export { default as ColliderUtils } from "./ColliderUtils";
