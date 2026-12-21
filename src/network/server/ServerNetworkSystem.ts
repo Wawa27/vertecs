@@ -92,34 +92,44 @@ export default class ServerNetworkSystem extends NetworkSystem {
             "connection",
             (webSocket, request: IncomingMessage) => {
                 console.log(`New connection : ${request.socket.remoteAddress}`);
-                const clientHandler = new this.#ClientHandlerConstructor(
-                    this.ecsManager!,
-                    webSocket,
-                    this
-                );
-                this.$clientHandlers.push(clientHandler);
-                clientHandler.onConnect();
-                clientHandler.sendCommand(
-                    new SetupCommand(clientHandler.clientEntity.id)
-                );
+                webSocket.on("error", () => webSocket.terminate());
+                this.admitConnection(webSocket, () => {
+                    if (webSocket.readyState !== WebSocket.OPEN) return;
+                    const clientHandler = new this.#ClientHandlerConstructor(
+                        this.ecsManager!,
+                        webSocket,
+                        this
+                    );
+                    this.$clientHandlers.push(clientHandler);
+                    clientHandler.onConnect();
+                    clientHandler.sendCommand(
+                        new SetupCommand(clientHandler.clientEntity.id)
+                    );
 
-                webSocket.on("close", () => {
-                    console.log(
-                        `Connection closed : ${request.socket.remoteAddress}`
-                    );
-                    const clientHandler = this.$clientHandlers.find(
-                        (clientHandler) => clientHandler.webSocket === webSocket
-                    );
-                    if (clientHandler) {
-                        clientHandler.onDisconnect();
-                        this.$clientHandlers.splice(
-                            this.$clientHandlers.indexOf(clientHandler),
-                            1
+                    webSocket.on("close", () => {
+                        console.log(
+                            `Connection closed : ${request.socket.remoteAddress}`
                         );
-                    }
+                        const clientHandler = this.$clientHandlers.find(
+                            (clientHandler) =>
+                                clientHandler.webSocket === webSocket
+                        );
+                        if (clientHandler) {
+                            clientHandler.onDisconnect();
+                            this.$clientHandlers.splice(
+                                this.$clientHandlers.indexOf(clientHandler),
+                                1
+                            );
+                        }
+                    });
                 });
             }
         );
+    }
+
+    /** Delay handler creation until an application handshake succeeds. */
+    protected admitConnection(_socket: WebSocket, accept: () => void): void {
+        accept();
     }
 
     public async onStop(): Promise<void> {
@@ -346,5 +356,4 @@ export default class ServerNetworkSystem extends NetworkSystem {
     public get commandRegistry(): CommandRegistry {
         return this.#commandRegistry;
     }
-
 }

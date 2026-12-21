@@ -54,10 +54,7 @@ export default abstract class ClientNetworkSystem extends NetworkSystem {
 
     readonly #pendingServerSnapshots: Map<number, NetworkSnapshot>;
 
-    readonly #pendingClientUpdates: Map<
-        number,
-        PendingClientComponentUpdate[]
-    >;
+    readonly #pendingClientUpdates: Map<number, PendingClientComponentUpdate[]>;
 
     #pendingUpdatesBeingSerialized?: PendingClientComponentUpdate[];
 
@@ -93,6 +90,16 @@ export default abstract class ClientNetworkSystem extends NetworkSystem {
         this.#applyingServerSnapshot = undefined;
     }
 
+    protected onSocketOpen(_socket: WebSocket): void {}
+    protected consumeFrame(_data: string): boolean {
+        return false;
+    }
+    protected closeSocket(code?: number): void {
+        const socket = this.#webSocket;
+        this.#endSession(code);
+        socket?.close(code);
+    }
+
     public async onStart(): Promise<void> {
         console.log(`Connecting to server : ${this.#address} ...`);
         const socket = new WebSocket(this.#address);
@@ -102,6 +109,7 @@ export default abstract class ClientNetworkSystem extends NetworkSystem {
             if (this.#webSocket !== socket) return;
             console.log("Connected to server");
             this.#connected = true;
+            this.onSocketOpen(socket);
             this.onConnect();
         });
 
@@ -109,10 +117,9 @@ export default abstract class ClientNetworkSystem extends NetworkSystem {
             "message",
             (event: { data: { toString: () => string } }) => {
                 if (this.#webSocket !== socket) return;
-                const snapshot = JSON.parse(
-                    event.data.toString(),
-                    NetworkSnapshot.reviver
-                );
+                const raw = event.data.toString();
+                if (this.consumeFrame(raw)) return;
+                const snapshot = JSON.parse(raw, NetworkSnapshot.reviver);
                 if (
                     !Number.isSafeInteger(snapshot.revision) ||
                     snapshot.revision < 1
@@ -127,8 +134,8 @@ export default abstract class ClientNetworkSystem extends NetworkSystem {
             }
         );
 
-        socket.addEventListener("close", () => {
-            if (this.#webSocket === socket) this.#endSession();
+        socket.addEventListener("close", (event) => {
+            if (this.#webSocket === socket) this.#endSession(event?.code);
         });
     }
 
@@ -138,7 +145,7 @@ export default abstract class ClientNetworkSystem extends NetworkSystem {
         socket?.close();
     }
 
-    #endSession(): void {
+    #endSession(code?: number): void {
         const hadSession = this.#webSocket !== undefined;
         this.#webSocket = undefined;
         this.#connected = false;
@@ -152,7 +159,7 @@ export default abstract class ClientNetworkSystem extends NetworkSystem {
         this.#lastAckedClientRevision = 0;
         this.#acknowledgementPending = false;
         this.#applyingServerSnapshot = undefined;
-        if (hadSession) this.onDisconnect();
+        if (hadSession) this.onDisconnect(code);
     }
 
     public onEntityEligible(entity: Entity) {}
@@ -164,7 +171,7 @@ export default abstract class ClientNetworkSystem extends NetworkSystem {
     ): void {
         this.#applyServerWork();
 
-        if (!this.#connected) {
+        if (!this.#connected || this.#applyingServerSnapshot) {
             return;
         }
 
@@ -185,10 +192,7 @@ export default abstract class ClientNetworkSystem extends NetworkSystem {
             deltaSnapshot.entities.size > 0 ||
             deltaSnapshot.commands.length > 0;
 
-        if (
-            !hasClientPayload &&
-            !this.#acknowledgementPending
-        ) {
+        if (!hasClientPayload && !this.#acknowledgementPending) {
             return;
         }
 
@@ -211,15 +215,12 @@ export default abstract class ClientNetworkSystem extends NetworkSystem {
     #applyServerWork(): void {
         let appliedEntity = false;
         while (true) {
-            this.#applyingServerSnapshot ??=
-                this.#takeNextServerSnapshot();
+            this.#applyingServerSnapshot ??= this.#takeNextServerSnapshot();
             const applying = this.#applyingServerSnapshot;
             if (!applying) return;
 
             if (!applying.initialized) {
-                this.#acknowledgeClientRevision(
-                    applying.snapshot.ackRevision
-                );
+                this.#acknowledgeClientRevision(applying.snapshot.ackRevision);
                 applying.snapshot.commands.forEach((serializedCommand) =>
                     this.onCommand(serializedCommand)
                 );
@@ -562,7 +563,7 @@ export default abstract class ClientNetworkSystem extends NetworkSystem {
      * Called when the client is disconnected from the server.
      * @protected
      */
-    protected abstract onDisconnect(): void;
+    protected abstract onDisconnect(code?: number): void;
 
     /**
      * Called when the client received a new entity from the server.

@@ -25,6 +25,24 @@ export default class EcsManager {
 
     #loopTime: number;
 
+    #exclusive?: System<any>;
+
+    /** Keep one system ticking while the rest of the world is suspended. */
+    public suspendExcept(system: System<any>): void {
+        this.#exclusive = system;
+    }
+
+    public resume(): void {
+        if (!this.#exclusive) return;
+        this.#exclusive = undefined;
+        const now = performance.now();
+        this.ecsGroups.forEach((group) =>
+            group.systems.forEach((system) => {
+                system.lastUpdateTime = now;
+            })
+        );
+    }
+
     public constructor() {
         this.ecsGroups = new Map();
         this.isStarted = false;
@@ -219,6 +237,7 @@ export default class EcsManager {
         });
 
         DependencyGraph.getOrderedSystems(systems).forEach((system) => {
+            if (this.#exclusive && this.#exclusive !== system) return;
             const ecsGroup = this.ecsGroups.get(system.filter);
 
             if (!ecsGroup) {

@@ -79,7 +79,11 @@ export default class ClientHandler {
             serializedNetworkEntity.id
         );
 
-        if (!pendingEntity || serializedNetworkEntity.isDestroyed) {
+        if (
+            !pendingEntity ||
+            pendingEntity.isDestroyed ||
+            serializedNetworkEntity.isDestroyed
+        ) {
             this.#stagingSnapshot.entities.set(
                 serializedNetworkEntity.id,
                 serializedNetworkEntity
@@ -173,7 +177,15 @@ export default class ClientHandler {
         ) {
             this.#sentHistory.delete(sentRevision);
         }
+        if (this.#lastAckedServerRevision === 0)
+            this.onFirstSnapshotAcknowledged();
         this.#lastAckedServerRevision = acknowledgedRevision;
+    }
+
+    protected onFirstSnapshotAcknowledged(): void {}
+
+    protected canUpdateComponent(_entity: Entity, _className: string): boolean {
+        return true;
     }
 
     private deserializeEntity(serializedEntity: SerializedNetworkEntity) {
@@ -189,7 +201,13 @@ export default class ClientHandler {
         }
 
         serializedEntity.components.forEach((networkComponent) => {
-            this.deserializeComponent(networkComponent, targetEntity);
+            if (
+                this.canUpdateComponent(
+                    targetEntity,
+                    networkComponent.className
+                )
+            )
+                this.deserializeComponent(networkComponent, targetEntity);
         });
     }
 
@@ -230,7 +248,12 @@ export default class ClientHandler {
         }
 
         component.updateTimestamp = serializedNetworkComponent.updateTimestamp;
-        component.deserialize(serializedNetworkComponent);
+        // Ownership and visibility are always assigned by the server.
+        component.deserialize({
+            ...serializedNetworkComponent,
+            ownerId: component.ownerId,
+            scope: component.scope,
+        });
     }
 
     public sendCommand(command: Command): void {

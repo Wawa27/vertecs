@@ -44,6 +44,12 @@ export default abstract class KeyboardInputSystem extends System<[Component]> {
         }
     }
 
+    public resetInput(): void {
+        this.#pressedKeys.clear();
+        this.#keyDownEvents.length = 0;
+        this.#keyUpEvents.length = 0;
+    }
+
     abstract onKeyDown(key: string): void;
 
     abstract onKeyRepeat(key: string): void;

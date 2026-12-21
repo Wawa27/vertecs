@@ -106,6 +106,21 @@ function acknowledge(
 }
 
 describe("acknowledged server delivery", () => {
+    it("sends a live replica when a player rejoins within the removal tick", () => {
+        const { handler, webSocket } = createHandler();
+        const removed = createEntity(1);
+        removed.isDestroyed = true;
+        handler.sendEntity(removed);
+        handler.sendEntity(createEntity(2));
+        handler.updateClient();
+        const entity = JSON.parse(
+            webSocket.sent[0],
+            NetworkSnapshot.reviver
+        ).entities.get("entity");
+        expect(entity.isDestroyed).to.equal(false);
+        expect(entity.components.get("TestComponent").data.value).to.equal(2);
+    });
+
     it("acknowledges each processed client revision and ignores duplicates", () => {
         const webSocket = new FakeWebSocket();
         const server = new ServerNetworkSystem(
