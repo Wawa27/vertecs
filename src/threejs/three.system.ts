@@ -134,6 +134,15 @@ export default class ThreeSystem extends System<
 
     public async onStart(): Promise<void> {}
 
+    public setComposer(composer: RendererComposer | undefined): void {
+        this.#composer = composer;
+    }
+
+    public getCamera(): Camera {
+        return this.#cameraSystem!.cameraEntity!.getComponent(ThreeCamera)!
+            .camera;
+    }
+
     protected onLoop(
         components: [Transform, ThreeObject3DComponent][],
         entities: Entity[],
@@ -201,15 +210,6 @@ export default class ThreeSystem extends System<
         }
 
         this.#stats?.update();
-    }
-
-    public setComposer(composer: RendererComposer | undefined): void {
-        this.#composer = composer;
-    }
-
-    public getCamera(): Camera {
-        return this.#cameraSystem!.cameraEntity!.getComponent(ThreeCamera)!
-            .camera;
     }
 
     public get renderer(): WebGLRenderer {

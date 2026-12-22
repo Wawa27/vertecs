@@ -38,10 +38,6 @@ export default class AoiClientHandler extends ClientHandler {
         // in as they enter the client's area of interest.
     }
 
-    public get relevantEntityIds(): Set<string> {
-        return this.#relevantEntityIds;
-    }
-
     public isEntityRelevant(entityId: string): boolean {
         return this.#relevantEntityIds.has(entityId);
     }
@@ -67,5 +63,9 @@ export default class AoiClientHandler extends ClientHandler {
         });
         this.#relevantEntityIds = next;
         return entered;
+    }
+
+    public get relevantEntityIds(): Set<string> {
+        return this.#relevantEntityIds;
     }
 }

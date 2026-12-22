@@ -87,18 +87,6 @@ export default abstract class ClientNetworkSystem extends NetworkSystem {
         this.#applyingServerSnapshot = undefined;
     }
 
-    protected onSocketOpen(_socket: WebSocket): void {}
-
-    protected consumeFrame(_data: string): boolean {
-        return false;
-    }
-
-    protected closeSocket(code?: number): void {
-        const socket = this.#webSocket;
-        this.#endSession(code);
-        socket?.close(code);
-    }
-
     public async onStart(): Promise<void> {
         console.log(`Connecting to server : ${this.#address} ...`);
         const socket = new WebSocket(this.#address);
@@ -143,169 +131,7 @@ export default abstract class ClientNetworkSystem extends NetworkSystem {
         socket?.close();
     }
 
-    #endSession(code?: number): void {
-        const hadSession = this.#webSocket !== undefined;
-        this.#webSocket = undefined;
-        this.#connected = false;
-        this.#networkId = undefined;
-        this.#pendingServerSnapshots.clear();
-        this.#pendingClientUpdates.clear();
-        this.$serverSnapshot = new NetworkSnapshot();
-        this.$clientSnapshot = new NetworkSnapshot();
-        this.#lastAppliedServerRevision = 0;
-        this.#nextClientRevision = 1;
-        this.#lastAckedClientRevision = 0;
-        this.#applyingServerSnapshot = undefined;
-        if (hadSession) this.onDisconnect(code);
-    }
-
     public onEntityEligible(entity: Entity) {}
-
-    protected onLoop(
-        components: [IsNetworked][],
-        entities: Entity[],
-        deltaTime: number
-    ): void {
-        this.#applyServerWork();
-
-        if (!this.#connected || this.#lastAppliedServerRevision === 0) return;
-
-        const deltaSnapshot = new NetworkSnapshot();
-        const pendingUpdates: PendingClientComponentUpdate[] = [];
-        this.#pendingUpdatesBeingSerialized = pendingUpdates;
-
-        entities.forEach((entity) => {
-            const networkEntity = this.serializeEntity(entity);
-            if (networkEntity) {
-                deltaSnapshot.entities.set(networkEntity.id, networkEntity);
-            }
-        });
-        this.#pendingUpdatesBeingSerialized = undefined;
-
-        deltaSnapshot.commands = this.$clientSnapshot.commands;
-        this.$clientSnapshot.commands = [];
-        if (!deltaSnapshot.entities.size && !deltaSnapshot.commands.length)
-            return;
-
-        deltaSnapshot.revision = this.#nextClientRevision++;
-        this.#pendingClientUpdates.set(deltaSnapshot.revision, pendingUpdates);
-        this.#webSocket?.send(JSON.stringify(deltaSnapshot));
-    }
-
-    #applyServerWork(): void {
-        let appliedEntity = false;
-        while (true) {
-            this.#applyingServerSnapshot ??= this.#takeNextServerSnapshot();
-            const applying = this.#applyingServerSnapshot;
-            if (!applying) return;
-
-            if (!applying.initialized) {
-                this.#acknowledgeClientRevision(applying.snapshot.ackRevision);
-                applying.snapshot.commands.forEach((serializedCommand) =>
-                    this.onCommand(serializedCommand)
-                );
-                applying.initialized = true;
-            }
-
-            while (applying.nextEntity < applying.entities.length) {
-                if (appliedEntity && this.shouldYieldServerWork()) return;
-                this.deserializeEntity(
-                    applying.entities[applying.nextEntity++]
-                );
-                appliedEntity = true;
-            }
-
-            if (applying.revision !== undefined) {
-                this.#pendingServerSnapshots.delete(applying.revision);
-                this.#lastAppliedServerRevision = applying.revision;
-                if (applying.revision === 1)
-                    this.#webSocket?.send(CLIENT_READY);
-            }
-            this.#applyingServerSnapshot = undefined;
-            if (appliedEntity && this.shouldYieldServerWork()) return;
-        }
-    }
-
-    #takeNextServerSnapshot(): ApplyingServerSnapshot | undefined {
-        if (
-            this.$serverSnapshot.commands.length > 0 ||
-            this.$serverSnapshot.entities.size > 0 ||
-            this.$serverSnapshot.ackRevision > 0
-        ) {
-            const snapshot = this.$serverSnapshot;
-            this.$serverSnapshot = new NetworkSnapshot();
-            return {
-                snapshot,
-                entities: [...snapshot.entities.values()],
-                nextEntity: 0,
-                initialized: false,
-            };
-        }
-
-        const revision = this.#lastAppliedServerRevision + 1;
-        const snapshot = this.#pendingServerSnapshots.get(revision);
-        return snapshot
-            ? {
-                  snapshot,
-                  revision,
-                  entities: [...snapshot.entities.values()],
-                  nextEntity: 0,
-                  initialized: false,
-              }
-            : undefined;
-    }
-
-    /** Override to pause server entity application until the next frame. */
-    protected shouldYieldServerWork(): boolean {
-        return false;
-    }
-
-    #acknowledgeClientRevision(revision: number): void {
-        if (!Number.isSafeInteger(revision) || revision < 1) {
-            return;
-        }
-
-        const highestSentRevision = this.#nextClientRevision - 1;
-        const acknowledgedRevision = Math.min(revision, highestSentRevision);
-        if (acknowledgedRevision <= this.#lastAckedClientRevision) {
-            return;
-        }
-
-        for (
-            let clientRevision = this.#lastAckedClientRevision + 1;
-            clientRevision <= acknowledgedRevision;
-            clientRevision += 1
-        ) {
-            this.#pendingClientUpdates.delete(clientRevision);
-        }
-        this.#lastAckedClientRevision = acknowledgedRevision;
-    }
-
-    #getPendingUpdates(
-        entityId: string,
-        className: string
-    ): PendingNetworkComponentUpdate<any>[] {
-        return Array.from(this.#pendingClientUpdates.values())
-            .flat()
-            .filter(
-                (update) =>
-                    update.entityId === entityId &&
-                    update.className === className
-            )
-            .map(({ previousData, data }) => ({ previousData, data }));
-    }
-
-    private setup(data: { clientId: string }) {
-        this.#networkId = data.clientId;
-        this.onSetup(data.clientId);
-    }
-
-    /**
-     * Called when the client received its network id from the server.
-     * @param clientId
-     * @protected
-     */
-    protected onSetup(clientId: string): void {}
 
     /**
      * Dispatches a received command to its registered handler.
@@ -326,7 +152,8 @@ export default abstract class ClientNetworkSystem extends NetworkSystem {
             return;
         }
 
-        const command = new handler.commandClass();
+        const { commandClass: CommandClass } = handler;
+        const command = new CommandClass();
         command.deserialize(serializedCommand);
 
         const context: CommandContext = {
@@ -410,60 +237,6 @@ export default abstract class ClientNetworkSystem extends NetworkSystem {
         }
     }
 
-    private deserializeComponent(
-        networkComponent: SerializedNetworkComponent<any>,
-        targetEntity: Entity
-    ) {
-        const ComponentConstructor = this.$allowedNetworkComponents.find(
-            (ComponentClass) =>
-                ComponentClass.name === networkComponent.className
-        ) as ComponentClassConstructor;
-
-        if (!ComponentConstructor) {
-            console.warn(
-                `Received unknown component from server ${JSON.stringify(
-                    networkComponent
-                )}`
-            );
-            return;
-        }
-
-        let component = targetEntity!.getComponent(
-            ComponentConstructor
-        ) as NetworkComponent<any>;
-
-        if (!component) {
-            component = new ComponentConstructor();
-            targetEntity!.addComponent(component);
-        }
-
-        const isLocallyOwned =
-            targetEntity.getComponent(IsNetworked)?.ownerId === this.#networkId;
-        const pendingUpdates = isLocallyOwned
-            ? this.#getPendingUpdates(
-                  targetEntity.id,
-                  networkComponent.className
-              )
-            : [];
-        const currentData = isLocallyOwned ? component.write() : undefined;
-        const hasUncommittedUpdate =
-            isLocallyOwned &&
-            component.lastData !== undefined &&
-            JSON.stringify(currentData) !== JSON.stringify(component.lastData);
-        const uncommittedUpdate = hasUncommittedUpdate
-            ? {
-                  previousData: structuredClone(component.lastData),
-                  data: currentData,
-              }
-            : undefined;
-
-        component.reconcile(
-            networkComponent,
-            pendingUpdates,
-            uncommittedUpdate
-        );
-    }
-
     /**
      * Serialize the entity only if it is networked and owned by the client.
      * @param entity
@@ -534,6 +307,61 @@ export default abstract class ClientNetworkSystem extends NetworkSystem {
         this.$clientSnapshot.commands.push(command.serialize());
     }
 
+    protected onSocketOpen(_socket: WebSocket): void {}
+
+    protected consumeFrame(_data: string): boolean {
+        return false;
+    }
+
+    protected closeSocket(code?: number): void {
+        const socket = this.#webSocket;
+        this.#endSession(code);
+        socket?.close(code);
+    }
+
+    protected onLoop(
+        components: [IsNetworked][],
+        entities: Entity[],
+        deltaTime: number
+    ): void {
+        this.#applyServerWork();
+
+        if (!this.#connected || this.#lastAppliedServerRevision === 0) return;
+
+        const deltaSnapshot = new NetworkSnapshot();
+        const pendingUpdates: PendingClientComponentUpdate[] = [];
+        this.#pendingUpdatesBeingSerialized = pendingUpdates;
+
+        entities.forEach((entity) => {
+            const networkEntity = this.serializeEntity(entity);
+            if (networkEntity) {
+                deltaSnapshot.entities.set(networkEntity.id, networkEntity);
+            }
+        });
+        this.#pendingUpdatesBeingSerialized = undefined;
+
+        deltaSnapshot.commands = this.$clientSnapshot.commands;
+        this.$clientSnapshot.commands = [];
+        if (!deltaSnapshot.entities.size && !deltaSnapshot.commands.length)
+            return;
+
+        deltaSnapshot.revision = this.#nextClientRevision++;
+        this.#pendingClientUpdates.set(deltaSnapshot.revision, pendingUpdates);
+        this.#webSocket?.send(JSON.stringify(deltaSnapshot));
+    }
+
+    /** Override to pause server entity application until the next frame. */
+    protected shouldYieldServerWork(): boolean {
+        return false;
+    }
+
+    /**
+     * Called when the client received its network id from the server.
+     * @param clientId
+     * @protected
+     */
+    protected onSetup(clientId: string): void {}
+
     /**
      * Called when the client is connected to the server.
      * @protected
@@ -557,6 +385,179 @@ export default abstract class ClientNetworkSystem extends NetworkSystem {
      * @protected
      */
     protected abstract onDeletedEntity(entity: Entity): void;
+
+    #endSession(code?: number): void {
+        const hadSession = this.#webSocket !== undefined;
+        this.#webSocket = undefined;
+        this.#connected = false;
+        this.#networkId = undefined;
+        this.#pendingServerSnapshots.clear();
+        this.#pendingClientUpdates.clear();
+        this.$serverSnapshot = new NetworkSnapshot();
+        this.$clientSnapshot = new NetworkSnapshot();
+        this.#lastAppliedServerRevision = 0;
+        this.#nextClientRevision = 1;
+        this.#lastAckedClientRevision = 0;
+        this.#applyingServerSnapshot = undefined;
+        if (hadSession) this.onDisconnect(code);
+    }
+
+    #applyServerWork(): void {
+        let appliedEntity = false;
+        for (;;) {
+            this.#applyingServerSnapshot ??= this.#takeNextServerSnapshot();
+            const applying = this.#applyingServerSnapshot;
+            if (!applying) return;
+
+            if (!applying.initialized) {
+                this.#acknowledgeClientRevision(applying.snapshot.ackRevision);
+                applying.snapshot.commands.forEach((serializedCommand) =>
+                    this.onCommand(serializedCommand)
+                );
+                applying.initialized = true;
+            }
+
+            while (applying.nextEntity < applying.entities.length) {
+                if (appliedEntity && this.shouldYieldServerWork()) return;
+                this.deserializeEntity(
+                    applying.entities[applying.nextEntity++]
+                );
+                appliedEntity = true;
+            }
+
+            if (applying.revision !== undefined) {
+                this.#pendingServerSnapshots.delete(applying.revision);
+                this.#lastAppliedServerRevision = applying.revision;
+                if (applying.revision === 1)
+                    this.#webSocket?.send(CLIENT_READY);
+            }
+            this.#applyingServerSnapshot = undefined;
+            if (appliedEntity && this.shouldYieldServerWork()) return;
+        }
+    }
+
+    #takeNextServerSnapshot(): ApplyingServerSnapshot | undefined {
+        if (
+            this.$serverSnapshot.commands.length > 0 ||
+            this.$serverSnapshot.entities.size > 0 ||
+            this.$serverSnapshot.ackRevision > 0
+        ) {
+            const snapshot = this.$serverSnapshot;
+            this.$serverSnapshot = new NetworkSnapshot();
+            return {
+                snapshot,
+                entities: [...snapshot.entities.values()],
+                nextEntity: 0,
+                initialized: false,
+            };
+        }
+
+        const revision = this.#lastAppliedServerRevision + 1;
+        const snapshot = this.#pendingServerSnapshots.get(revision);
+        return snapshot
+            ? {
+                  snapshot,
+                  revision,
+                  entities: [...snapshot.entities.values()],
+                  nextEntity: 0,
+                  initialized: false,
+              }
+            : undefined;
+    }
+
+    #acknowledgeClientRevision(revision: number): void {
+        if (!Number.isSafeInteger(revision) || revision < 1) {
+            return;
+        }
+
+        const highestSentRevision = this.#nextClientRevision - 1;
+        const acknowledgedRevision = Math.min(revision, highestSentRevision);
+        if (acknowledgedRevision <= this.#lastAckedClientRevision) {
+            return;
+        }
+
+        for (
+            let clientRevision = this.#lastAckedClientRevision + 1;
+            clientRevision <= acknowledgedRevision;
+            clientRevision += 1
+        ) {
+            this.#pendingClientUpdates.delete(clientRevision);
+        }
+        this.#lastAckedClientRevision = acknowledgedRevision;
+    }
+
+    #getPendingUpdates(
+        entityId: string,
+        className: string
+    ): PendingNetworkComponentUpdate<any>[] {
+        return Array.from(this.#pendingClientUpdates.values())
+            .flat()
+            .filter(
+                (update) =>
+                    update.entityId === entityId &&
+                    update.className === className
+            )
+            .map(({ previousData, data }) => ({ previousData, data }));
+    }
+
+    private setup(data: { clientId: string }) {
+        this.#networkId = data.clientId;
+        this.onSetup(data.clientId);
+    }
+
+    private deserializeComponent(
+        networkComponent: SerializedNetworkComponent<any>,
+        targetEntity: Entity
+    ) {
+        const ComponentConstructor = this.$allowedNetworkComponents.find(
+            (ComponentClass) =>
+                ComponentClass.name === networkComponent.className
+        ) as ComponentClassConstructor;
+
+        if (!ComponentConstructor) {
+            console.warn(
+                `Received unknown component from server ${JSON.stringify(
+                    networkComponent
+                )}`
+            );
+            return;
+        }
+
+        let component = targetEntity!.getComponent(
+            ComponentConstructor
+        ) as NetworkComponent<any>;
+
+        if (!component) {
+            component = new ComponentConstructor();
+            targetEntity!.addComponent(component);
+        }
+
+        const isLocallyOwned =
+            targetEntity.getComponent(IsNetworked)?.ownerId === this.#networkId;
+        const pendingUpdates = isLocallyOwned
+            ? this.#getPendingUpdates(
+                  targetEntity.id,
+                  networkComponent.className
+              )
+            : [];
+        const currentData = isLocallyOwned ? component.write() : undefined;
+        const hasUncommittedUpdate =
+            isLocallyOwned &&
+            component.lastData !== undefined &&
+            JSON.stringify(currentData) !== JSON.stringify(component.lastData);
+        const uncommittedUpdate = hasUncommittedUpdate
+            ? {
+                  previousData: structuredClone(component.lastData),
+                  data: currentData,
+              }
+            : undefined;
+
+        component.reconcile(
+            networkComponent,
+            pendingUpdates,
+            uncommittedUpdate
+        );
+    }
 
     public get networkId(): string | undefined {
         return this.#networkId;

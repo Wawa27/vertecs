@@ -25,6 +25,15 @@ export default class Animation extends Component {
         this.#startTime = startTime ?? Date.now();
     }
 
+    public clone(): Component {
+        return new Animation(
+            this.#name,
+            this.#duration,
+            this.#repeat,
+            Date.now()
+        );
+    }
+
     public get name(): string {
         return this.#name;
     }
@@ -56,14 +65,5 @@ export default class Animation extends Component {
 
     public set repeat(repeat: number) {
         this.#repeat = repeat;
-    }
-
-    public clone(): Component {
-        return new Animation(
-            this.#name,
-            this.#duration,
-            this.#repeat,
-            Date.now()
-        );
     }
 }

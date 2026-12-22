@@ -56,6 +56,17 @@ export default class ColliderDebugSystem extends System<Volume> {
         this.scene.add(this.#group);
     }
 
+    public override onEntityNoLongerEligible(entity: Entity): void {
+        this.#removeOutline(entity);
+    }
+
+    public override async onStop(): Promise<void> {
+        this.#outlines.forEach((_, entity) => this.#removeOutline(entity));
+        this.#geometries.forEach((edges) => edges.dispose());
+        this.#geometries.clear();
+        this.#group.removeFromParent();
+    }
+
     protected onLoop(volumes: Volume[], entities: Entity[]): void {
         this.#group.visible = this.enabled();
         if (!this.#group.visible) return;
@@ -120,22 +131,11 @@ export default class ColliderDebugSystem extends System<Volume> {
         return { shape, mesh, local: mesh.matrix.clone(), revision: -1 };
     }
 
-    public override onEntityNoLongerEligible(entity: Entity): void {
-        this.#removeOutline(entity);
-    }
-
     #removeOutline(entity: Entity): void {
         const outline = this.#outlines.get(entity);
         if (!outline) return;
         this.#outlines.delete(entity);
         outline.mesh.removeFromParent();
         outline.mesh.material.dispose();
-    }
-
-    public override async onStop(): Promise<void> {
-        this.#outlines.forEach((_, entity) => this.#removeOutline(entity));
-        this.#geometries.forEach((edges) => edges.dispose());
-        this.#geometries.clear();
-        this.#group.removeFromParent();
     }
 }

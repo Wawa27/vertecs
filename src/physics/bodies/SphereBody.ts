@@ -38,14 +38,6 @@ export default class SphereBody extends Body {
         );
     }
 
-    public get radius(): number {
-        return this.#radius;
-    }
-
-    public set radius(radius: number) {
-        this.#radius = radius;
-    }
-
     public read(data: PhysicsData): void {
         this.#radius = data.radius;
     }
@@ -64,5 +56,13 @@ export default class SphereBody extends Body {
             movable: this.$movable,
             mass: this.$mass,
         });
+    }
+
+    public get radius(): number {
+        return this.#radius;
+    }
+
+    public set radius(radius: number) {
+        this.#radius = radius;
     }
 }

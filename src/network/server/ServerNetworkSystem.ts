@@ -127,11 +127,6 @@ export default class ServerNetworkSystem extends NetworkSystem {
         );
     }
 
-    /** Delay handler creation until an application handshake succeeds. */
-    protected admitConnection(_socket: WebSocket, accept: () => void): void {
-        accept();
-    }
-
     public async onStop(): Promise<void> {
         this.#webSocketServer?.close();
     }
@@ -156,54 +151,81 @@ export default class ServerNetworkSystem extends NetworkSystem {
         return this.#serializeEntity(entity, true);
     }
 
+    public processClientSnapshots(): void {
+        this.$clientHandlers.forEach((clientHandler) => {
+            clientHandler.processClientSnapshot();
+        });
+    }
+
+    /**
+     * Dispatches a received command to its registered handler.
+     * @param serializedCommand
+     * @param clientHandler The client that sent the command.
+     */
+    public onCommand(
+        serializedCommand: SerializedCommand,
+        clientHandler: ClientHandler
+    ): void {
+        const handler = this.#commandRegistry.get(serializedCommand.type);
+        if (!handler) {
+            console.warn(`Received unknown command ${serializedCommand.type}`);
+            return;
+        }
+
+        const { commandClass: CommandClass } = handler;
+        const command = new CommandClass();
+        command.deserialize(serializedCommand);
+
+        const context: CommandContext = {
+            ecsManager: this.ecsManager!,
+            senderId: clientHandler.clientEntity.id,
+        };
+
+        if (handler.accept(command, context)) {
+            handler.execute(command, context);
+        } else {
+            console.warn(`Command ${command.type} was rejected`);
+        }
+    }
+
+    /**
+     * Registers a command handler used to dispatch client commands.
+     * @param handler
+     */
+    public registerCommandHandler(handler: CommandHandler<any>): void {
+        this.#commandRegistry.register(handler);
+    }
+
+    /**
+     * Broadcasts a command to all clients.
+     * @param command
+     */
+    public broadcastCommand(command: Command) {
+        this.$clientHandlers.forEach((clientHandler) => {
+            clientHandler.sendCommand(command);
+        });
+    }
+
+    public sendCommandToClient(clientId: string, command: Command) {
+        const clientHandler = this.$clientHandlers.find(
+            (clientHandler) => clientHandler.clientEntity.id === clientId
+        );
+        if (clientHandler) {
+            clientHandler.sendCommand(command);
+        } else {
+            console.warn(`Client ${clientId} not found. Cannot send command.`);
+        }
+    }
+
+    /** Delay handler creation until an application handshake succeeds. */
+    protected admitConnection(_socket: WebSocket, accept: () => void): void {
+        accept();
+    }
+
     protected serializeEntity(
         entity: Entity
     ): SerializedNetworkEntity | undefined {
         return this.#serializeEntity(entity, false);
-    }
-
-    #serializeEntity(
-        entity: Entity,
-        full: boolean
-    ): SerializedNetworkEntity | undefined {
-        const serializedEntity = new SerializedNetworkEntity(
-            entity.id,
-            new Map(),
-            false,
-            entity.tags,
-            entity.getComponent(IsPrefab)?.prefabName,
-            entity.name,
-            entity.parent?.id
-        );
-
-        const networkComponents = entity
-            .getComponents(this.$allowedNetworkComponents)
-            .filter(
-                (component): component is NetworkComponent<any> =>
-                    component instanceof NetworkComponent
-            );
-
-        if (networkComponents.length === 0) {
-            return undefined;
-        }
-
-        // Loop through all the network components and check if they should be updated.
-        // If they should be updated, serialize them and add them to the serialized entity.
-        networkComponents.forEach((serializableComponent) => {
-            const serializedData = full
-                ? serializableComponent.serialize(true)
-                : this.serializeComponent(serializableComponent);
-            if (serializedData) {
-                const componentName = serializableComponent.constructor.name;
-                serializedEntity.components.set(componentName, serializedData);
-            }
-        });
-
-        if (serializedEntity.components.size > 0) {
-            return serializedEntity;
-        }
-
-        return undefined;
     }
 
     protected serializeComponent(
@@ -298,69 +320,48 @@ export default class ServerNetworkSystem extends NetworkSystem {
         });
     }
 
-    public processClientSnapshots(): void {
-        this.$clientHandlers.forEach((clientHandler) => {
-            clientHandler.processClientSnapshot();
-        });
-    }
-
-    /**
-     * Dispatches a received command to its registered handler.
-     * @param serializedCommand
-     * @param clientHandler The client that sent the command.
-     */
-    public onCommand(
-        serializedCommand: SerializedCommand,
-        clientHandler: ClientHandler
-    ): void {
-        const handler = this.#commandRegistry.get(serializedCommand.type);
-        if (!handler) {
-            console.warn(`Received unknown command ${serializedCommand.type}`);
-            return;
-        }
-
-        const command = new handler.commandClass();
-        command.deserialize(serializedCommand);
-
-        const context: CommandContext = {
-            ecsManager: this.ecsManager!,
-            senderId: clientHandler.clientEntity.id,
-        };
-
-        if (handler.accept(command, context)) {
-            handler.execute(command, context);
-        } else {
-            console.warn(`Command ${command.type} was rejected`);
-        }
-    }
-
-    /**
-     * Registers a command handler used to dispatch client commands.
-     * @param handler
-     */
-    public registerCommandHandler(handler: CommandHandler<any>): void {
-        this.#commandRegistry.register(handler);
-    }
-
-    /**
-     * Broadcasts a command to all clients.
-     * @param command
-     */
-    public broadcastCommand(command: Command) {
-        this.$clientHandlers.forEach((clientHandler) => {
-            clientHandler.sendCommand(command);
-        });
-    }
-
-    public sendCommandToClient(clientId: string, command: Command) {
-        const clientHandler = this.$clientHandlers.find(
-            (clientHandler) => clientHandler.clientEntity.id === clientId
+    #serializeEntity(
+        entity: Entity,
+        full: boolean
+    ): SerializedNetworkEntity | undefined {
+        const serializedEntity = new SerializedNetworkEntity(
+            entity.id,
+            new Map(),
+            false,
+            entity.tags,
+            entity.getComponent(IsPrefab)?.prefabName,
+            entity.name,
+            entity.parent?.id
         );
-        if (clientHandler) {
-            clientHandler.sendCommand(command);
-        } else {
-            console.warn(`Client ${clientId} not found. Cannot send command.`);
+
+        const networkComponents = entity
+            .getComponents(this.$allowedNetworkComponents)
+            .filter(
+                (component): component is NetworkComponent<any> =>
+                    component instanceof NetworkComponent
+            );
+
+        if (networkComponents.length === 0) {
+            return undefined;
         }
+
+        // Loop through all the network components and check if they should be updated.
+        // If they should be updated, serialize them and add them to the serialized entity.
+        networkComponents.forEach((serializableComponent) => {
+            const serializedData = full
+                ? serializableComponent.serialize(true)
+                : this.serializeComponent(serializableComponent);
+            if (serializedData) {
+                const componentName = serializableComponent.constructor.name;
+                serializedEntity.components.set(componentName, serializedData);
+            }
+        });
+
+        if (serializedEntity.components.size > 0) {
+            return serializedEntity;
+        }
+
+        return undefined;
     }
 
     public get gameState(): NetworkSnapshot {

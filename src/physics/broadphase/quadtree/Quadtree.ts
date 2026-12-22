@@ -79,35 +79,6 @@ export default class Quadtree {
         }
     }
 
-    private replaceWithQuadtree(index: number): Quadtree {
-        const entity = this.#quadrants[index] as Entity;
-
-        const halfWidth =
-            (this.#bounds.maximum[0] - this.#bounds.minimum[0]) / 2;
-        const halfHeight =
-            (this.#bounds.maximum[1] - this.#bounds.minimum[1]) / 2;
-
-        const quadrantBounds = new AxisAlignedBoundingBox(
-            vec3.fromValues(
-                this.#bounds.minimum[0] + (index % 2) * halfWidth,
-                this.#bounds.minimum[1] + Math.floor(index / 2) * halfHeight,
-                this.#bounds.minimum[2]
-            ),
-            vec3.fromValues(
-                this.#bounds.minimum[0] + ((index % 2) + 1) * halfWidth,
-                this.#bounds.minimum[1] +
-                    (Math.floor(index / 2) + 1) * halfHeight,
-                this.#bounds.maximum[2]
-            )
-        );
-
-        const quadtree = new Quadtree(quadrantBounds);
-        this.#quadrants[index] = quadtree;
-        quadtree.addEntity(entity);
-
-        return quadtree;
-    }
-
     public getIntersectedEntities(range: AxisAlignedBoundingBox): Entity[] {
         let found: Entity[] = [];
 
@@ -156,6 +127,35 @@ export default class Quadtree {
                 ? 2
                 : 0)
         );
+    }
+
+    private replaceWithQuadtree(index: number): Quadtree {
+        const entity = this.#quadrants[index] as Entity;
+
+        const halfWidth =
+            (this.#bounds.maximum[0] - this.#bounds.minimum[0]) / 2;
+        const halfHeight =
+            (this.#bounds.maximum[1] - this.#bounds.minimum[1]) / 2;
+
+        const quadrantBounds = new AxisAlignedBoundingBox(
+            vec3.fromValues(
+                this.#bounds.minimum[0] + (index % 2) * halfWidth,
+                this.#bounds.minimum[1] + Math.floor(index / 2) * halfHeight,
+                this.#bounds.minimum[2]
+            ),
+            vec3.fromValues(
+                this.#bounds.minimum[0] + ((index % 2) + 1) * halfWidth,
+                this.#bounds.minimum[1] +
+                    (Math.floor(index / 2) + 1) * halfHeight,
+                this.#bounds.maximum[2]
+            )
+        );
+
+        const quadtree = new Quadtree(quadrantBounds);
+        this.#quadrants[index] = quadtree;
+        quadtree.addEntity(entity);
+
+        return quadtree;
     }
 
     public get quadrants(): [Quadrant, Quadrant, Quadrant, Quadrant] {

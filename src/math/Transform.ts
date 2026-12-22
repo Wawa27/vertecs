@@ -88,17 +88,6 @@ export default class Transform extends Component {
      */
     #parent?: Transform;
 
-    public get parent(): Transform | undefined {
-        return this.#parent;
-    }
-
-    public set parent(value: Transform | undefined) {
-        if (this.#parent !== value) {
-            this.#parent = value;
-            this.dirty = true;
-        }
-    }
-
     #worldPosition: Vec3;
 
     #worldRotation: Quat;
@@ -162,13 +151,6 @@ export default class Transform extends Component {
      */
     public onEntityNewParent(parent?: Entity): void {
         this.setNewParent(parent);
-    }
-
-    private setNewParent(parent?: Entity): void {
-        if (parent && !parent.getComponent(Transform)) {
-            parent.addComponent(new Transform());
-        }
-        this.parent = parent?.getComponent(Transform);
     }
 
     public onDestroyed(): void {}
@@ -339,11 +321,6 @@ export default class Transform extends Component {
         return this.modelToWorldMatrix;
     }
 
-    public get worldRevision(): number {
-        this.updateModelToWorldMatrix();
-        return this.#worldRevision;
-    }
-
     public getWorldToModelMatrix(): Mat4Like {
         return Mat4.invert(
             this.worldToModelMatrix,
@@ -487,5 +464,28 @@ export default class Transform extends Component {
      */
     public clone(): Component {
         return new Transform(this.position, this.rotation, this.scaling);
+    }
+
+    private setNewParent(parent?: Entity): void {
+        if (parent && !parent.getComponent(Transform)) {
+            parent.addComponent(new Transform());
+        }
+        this.parent = parent?.getComponent(Transform);
+    }
+
+    public get parent(): Transform | undefined {
+        return this.#parent;
+    }
+
+    public set parent(value: Transform | undefined) {
+        if (this.#parent !== value) {
+            this.#parent = value;
+            this.dirty = true;
+        }
+    }
+
+    public get worldRevision(): number {
+        this.updateModelToWorldMatrix();
+        return this.#worldRevision;
     }
 }

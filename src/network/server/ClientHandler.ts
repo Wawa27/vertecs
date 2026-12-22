@@ -155,6 +155,10 @@ export default class ClientHandler {
         });
     }
 
+    public sendCommand(command: Command): void {
+        this.#stagingSnapshot.commands.push(command.serialize());
+    }
+
     /** Called once when the client reports applying the initial snapshot. */
     protected onClientReady(): void {}
 
@@ -233,10 +237,6 @@ export default class ClientHandler {
             ownerId: component.ownerId,
             scope: component.scope,
         });
-    }
-
-    public sendCommand(command: Command): void {
-        this.#stagingSnapshot.commands.push(command.serialize());
     }
 
     public get webSocket(): WebSocket {

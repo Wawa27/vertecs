@@ -45,20 +45,22 @@ export default class AnimatedStateSystem extends System<[AnimatedState]> {
         );
     }
 
-    protected onLoop(
-        components: [AnimatedState][],
-        entities: Entity[],
-        deltaTime: number
-    ): void {}
-
     public onEntityNoLongerEligible(
         entity: Entity,
         components: [AnimatedState]
     ) {
-        const meshEntity = entity?.root.findWithComponent(ThreeAnimationComponent);
+        const meshEntity = entity?.root.findWithComponent(
+            ThreeAnimationComponent
+        );
         if (!meshEntity) {
             return;
         }
         meshEntity.removeComponent(Animation);
     }
+
+    protected onLoop(
+        components: [AnimatedState][],
+        entities: Entity[],
+        deltaTime: number
+    ): void {}
 }

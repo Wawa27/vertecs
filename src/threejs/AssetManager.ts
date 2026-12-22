@@ -41,16 +41,6 @@ export default class AssetManager {
         AssetManager.cubeTextureLoader = new CubeTextureLoader();
     }
 
-    private static asyncLoadGltf = (url: string): Promise<GLTF> =>
-        new Promise((resolve, reject) => {
-            AssetManager.gltfLoader.load(
-                url,
-                (data) => resolve(data),
-                undefined,
-                reject
-            );
-        });
-
     public static async loadGltf(url: string, assetName: string) {
         const gltf = await AssetManager.asyncLoadGltf(url);
 
@@ -84,45 +74,6 @@ export default class AssetManager {
         }
 
         this.#assets.set(assetName, entity);
-    }
-
-    private static asyncLoadFbx = (url: string): Promise<Group> =>
-        new Promise((resolve, reject) => {
-            // @ts-ignore
-            AssetManager.fbxLoader.load(
-                url,
-                (data: Group) => {
-                    resolve(data); // Resolve the Promise with the loaded object
-                },
-                (xhr: ProgressEvent) => {
-                    console.log(`${(xhr.loaded / xhr.total) * 100}% loaded`); // Progress log
-                },
-                (error: unknown) => {
-                    reject(error); // Reject the Promise if there's an error
-                }
-            );
-        });
-
-    private static sanitizeClipNames(group: Group) {
-        group.animations.forEach((clip) => {
-            clip.name = clip.name.split("|").pop()!;
-        });
-    }
-
-    private static applyFlatShading(object: Object3D) {
-        object.traverse((child) => {
-            const mesh = child as Mesh;
-            if (!mesh.isMesh) {
-                return;
-            }
-            const materials = Array.isArray(mesh.material)
-                ? mesh.material
-                : [mesh.material];
-            materials.forEach((material) => {
-                (material as MeshStandardMaterial).flatShading = true;
-                material.needsUpdate = true;
-            });
-        });
     }
 
     public static async loadFbx(url: string, assetName: string) {
@@ -203,16 +154,6 @@ export default class AssetManager {
         await Promise.all(loaders);
     }
 
-    private static asyncLoadTexture = (url: string): Promise<Texture> =>
-        new Promise((resolve, reject) => {
-            AssetManager.textureLoader.load(
-                url,
-                (data) => resolve(data),
-                undefined,
-                reject
-            );
-        });
-
     public static async loadTexture(url: string, assetName: string) {
         const texture = await AssetManager.asyncLoadTexture(url);
 
@@ -221,16 +162,6 @@ export default class AssetManager {
 
         this.#assets.set(assetName, entity);
     }
-
-    private static asyncLoadCubeTexture = (urls: string[]): Promise<Texture> =>
-        new Promise((resolve, reject) => {
-            AssetManager.cubeTextureLoader.load(
-                urls,
-                (data) => resolve(data as unknown as Texture),
-                undefined,
-                reject
-            );
-        });
 
     public static async loadCubeTexture(urls: string[], assetName: string) {
         const texture = await AssetManager.asyncLoadCubeTexture(urls);
@@ -304,4 +235,73 @@ export default class AssetManager {
     public static set(assetName: string, entity: Entity) {
         return AssetManager.#assets.set(assetName, entity);
     }
+
+    private static asyncLoadGltf = (url: string): Promise<GLTF> =>
+        new Promise((resolve, reject) => {
+            AssetManager.gltfLoader.load(
+                url,
+                (data) => resolve(data),
+                undefined,
+                reject
+            );
+        });
+
+    private static asyncLoadFbx = (url: string): Promise<Group> =>
+        new Promise((resolve, reject) => {
+            // @ts-ignore
+            AssetManager.fbxLoader.load(
+                url,
+                (data: Group) => {
+                    resolve(data); // Resolve the Promise with the loaded object
+                },
+                (xhr: ProgressEvent) => {
+                    console.log(`${(xhr.loaded / xhr.total) * 100}% loaded`); // Progress log
+                },
+                (error: unknown) => {
+                    reject(error); // Reject the Promise if there's an error
+                }
+            );
+        });
+
+    private static sanitizeClipNames(group: Group) {
+        group.animations.forEach((clip) => {
+            clip.name = clip.name.split("|").pop()!;
+        });
+    }
+
+    private static applyFlatShading(object: Object3D) {
+        object.traverse((child) => {
+            const mesh = child as Mesh;
+            if (!mesh.isMesh) {
+                return;
+            }
+            const materials = Array.isArray(mesh.material)
+                ? mesh.material
+                : [mesh.material];
+            materials.forEach((material) => {
+                (material as MeshStandardMaterial).flatShading = true;
+                material.needsUpdate = true;
+            });
+        });
+    }
+
+    private static asyncLoadTexture = (url: string): Promise<Texture> =>
+        new Promise((resolve, reject) => {
+            AssetManager.textureLoader.load(
+                url,
+                (data) => resolve(data),
+                undefined,
+                reject
+            );
+        });
+
+    private static asyncLoadCubeTexture = (urls: string[]): Promise<Texture> =>
+        new Promise((resolve, reject) => {
+            AssetManager.cubeTextureLoader.load(
+                urls,
+                (data) => resolve(data as unknown as Texture),
+                undefined,
+                reject
+            );
+        });
 }

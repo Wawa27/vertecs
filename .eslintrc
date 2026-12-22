@@ -17,6 +17,19 @@
     "prettier"
   ],
   "rules": {
+    "@typescript-eslint/member-ordering": ["error", {
+      "default": [
+        ["static-field", "static-initialization"],
+        ["instance-field", "abstract-field", "signature"],
+        "constructor",
+        "public-method",
+        "protected-method",
+        ["private-method", "#private-method"],
+        ["get", "set", "accessor"]
+      ],
+      "interfaces": "never",
+      "typeLiterals": "never"
+    }],
     "prettier/prettier": "error",
     "import/extensions": "off",
     "no-shadow": "off",

@@ -1,11 +1,25 @@
 import type { ComponentClass } from "./Component";
 import Component from "./Component";
 import Entity from "./Entity";
-import EcsManager from "./EcsManager";
+import type EcsManager from "./EcsManager";
 
 type SystemConstructor<T extends Component[]> = new (
     ...args: any[]
 ) => System<T>;
+
+export const DEFAULT_SERVER_TPS = 60;
+const EPSILON_MS = 1e-6;
+
+// Keep fractional time between ticks, but discard backlog after a stall.
+export function tickAnchor(
+    previous: number | undefined,
+    period: number,
+    now: number
+): number {
+    if (previous === undefined) return now;
+    const due = previous + period;
+    return now + EPSILON_MS >= due + period ? now : due;
+}
 
 /**
  * A system loops over all entities and uses the components of the entities to perform logic.
@@ -28,7 +42,13 @@ export default abstract class System<T extends Component[] = []> {
     /** Run after these systems when they can run this tick, without waiting for them. */
     $runAfter: SystemConstructor<Component[]>[] = [];
 
-    #sleepTime: number;
+    #sleepUntil = 0;
+
+    // A 40 TPS system on a 60 TPS clock can execute after its scheduled
+    // tick. Preserve the cadence until a rate change starts a new period.
+    #executedTick?: number;
+
+    #scheduledTick?: number;
 
     /**
      * Create a new system with the given component group filter and the given tps
@@ -40,30 +60,38 @@ export default abstract class System<T extends Component[] = []> {
     ) {
         this.filter = filter;
         this.#lastUpdateTime = -1;
-        this.#tps = tps ?? 144;
+        this.#tps =
+            tps ??
+            (typeof requestAnimationFrame === "undefined"
+                ? DEFAULT_SERVER_TPS
+                : 144);
         this.#hasStarted = false;
         this.#loopTime = 0;
         this.$dependencies = dependencies ?? [];
-        this.#sleepTime = 0;
     }
 
     /**
      * Called every frame, you should not call this method directly but instead use the {@see onLoop} method
      */
     public loop(components: T[], entities: Entity[]): void {
-        this.#sleepTime -= this.getDeltaTime();
-        if (this.#sleepTime > 0) {
-            return;
-        }
         const startLoopTime = performance.now();
-        this.onLoop(components, entities, this.getDeltaTime());
-        this.#loopTime = performance.now() - startLoopTime;
+        if (startLoopTime < this.#sleepUntil) return;
+        const tick = this.ecsManager?.tickTime;
+        if (tick !== undefined) {
+            this.#executedTick = tick;
+            const period = 1000 / this.#tps;
+            this.#scheduledTick = tickAnchor(this.#scheduledTick, period, tick);
+        }
+        this.onLoop(components, entities, startLoopTime - this.#lastUpdateTime);
         this.#lastUpdateTime = performance.now();
+        this.#loopTime = this.#lastUpdateTime - startLoopTime;
     }
 
     public async start(ecsManager: EcsManager): Promise<void> {
         this.ecsManager = ecsManager;
         this.#hasStarted = true;
+        this.#executedTick = undefined;
+        this.#scheduledTick = undefined;
         await this.onStart();
     }
 
@@ -73,7 +101,7 @@ export default abstract class System<T extends Component[] = []> {
     }
 
     public sleep(milliseconds: number): void {
-        this.#sleepTime = milliseconds;
+        this.#sleepUntil = performance.now() + milliseconds;
     }
 
     /**
@@ -110,6 +138,18 @@ export default abstract class System<T extends Component[] = []> {
     public onEntityNoLongerEligible(entity: Entity, components: T): void {}
 
     /**
+     * Return true if enough time has passed since the last update, false otherwise
+     */
+    public hasEnoughTimePassed(): boolean {
+        const tick = this.ecsManager?.tickTime;
+        const previous =
+            tick === undefined ? this.#lastUpdateTime : this.#scheduledTick;
+        if (previous === undefined || previous === -1) return true;
+        const now = tick === undefined ? performance.now() : tick + EPSILON_MS;
+        return now - previous >= 1000 / this.#tps;
+    }
+
+    /**
      * Called every frame
      * @param components
      * @param entities
@@ -120,24 +160,6 @@ export default abstract class System<T extends Component[] = []> {
         entities: Entity[],
         deltaTime: number
     ): void;
-
-    /**
-     * Return the time since the last update
-     * @private
-     */
-    private getDeltaTime() {
-        return performance.now() - this.#lastUpdateTime || 0;
-    }
-
-    /**
-     * Return true if enough time has passed since the last update, false otherwise
-     */
-    public hasEnoughTimePassed(): boolean {
-        return (
-            this.#lastUpdateTime === -1 ||
-            performance.now() - this.#lastUpdateTime >= 1000 / this.#tps
-        );
-    }
 
     public get dependencies(): SystemConstructor<Component[]>[] {
         return this.$dependencies;
@@ -153,6 +175,8 @@ export default abstract class System<T extends Component[] = []> {
 
     public set lastUpdateTime(value: number) {
         this.#lastUpdateTime = value;
+        this.#executedTick = value < 0 ? undefined : value;
+        this.#scheduledTick = this.#executedTick;
     }
 
     public get loopTime(): number {
@@ -164,7 +188,10 @@ export default abstract class System<T extends Component[] = []> {
     }
 
     public set tps(value: number) {
+        if (this.#tps === value) return;
         this.#tps = value;
+        this.#scheduledTick = this.#executedTick;
+        this.ecsManager?.refreshTickRate();
     }
 
     public get hasStarted(): boolean {

@@ -56,6 +56,16 @@ export default class CubeBody extends Body {
         };
     }
 
+    public clone(): Component {
+        return new CubeBody({
+            depth: this.#depth,
+            height: this.#height,
+            width: this.#width,
+            mass: this.$mass,
+            movable: this.$movable,
+        });
+    }
+
     public get width(): number {
         return this.#width;
     }
@@ -78,15 +88,5 @@ export default class CubeBody extends Body {
 
     public set depth(value: number) {
         this.#depth = value;
-    }
-
-    public clone(): Component {
-        return new CubeBody({
-            depth: this.#depth,
-            height: this.#height,
-            width: this.#width,
-            mass: this.$mass,
-            movable: this.$movable,
-        });
     }
 }

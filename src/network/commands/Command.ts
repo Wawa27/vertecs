@@ -21,15 +21,6 @@ export default abstract class Command {
     }
 
     /**
-     * The command type, used as discriminator on the wire.
-     * The type is shared between the client and the server, it should be stable
-     * across packages to allow commands to be exchanged.
-     */
-    public get type(): string {
-        return this.#type;
-    }
-
-    /**
      * Serialize the command data into a json object.
      */
     public abstract write(): any;
@@ -52,6 +43,15 @@ export default abstract class Command {
         this.#type = serializedCommand.type;
         this.#timestamp = serializedCommand.timestamp;
         this.read(serializedCommand.data);
+    }
+
+    /**
+     * The command type, used as discriminator on the wire.
+     * The type is shared between the client and the server, it should be stable
+     * across packages to allow commands to be exchanged.
+     */
+    public get type(): string {
+        return this.#type;
     }
 
     public get timestamp(): number {

@@ -128,18 +128,6 @@ export default class FiniteStateMachine extends NetworkComponent<string> {
         return this.$states.get(this.$currentStateName ?? "");
     }
 
-    public get initialStateName(): string {
-        return this.$initialStateName;
-    }
-
-    public set currentStateName(currentStateName: string) {
-        this.$currentStateName = currentStateName;
-    }
-
-    public get currentStateName(): string | undefined {
-        return this.$currentStateName;
-    }
-
     public clone(): Component {
         return new FiniteStateMachine(
             this.$initialStateName,
@@ -154,5 +142,17 @@ export default class FiniteStateMachine extends NetworkComponent<string> {
                 })
             )
         );
+    }
+
+    public get initialStateName(): string {
+        return this.$initialStateName;
+    }
+
+    public set currentStateName(currentStateName: string) {
+        this.$currentStateName = currentStateName;
+    }
+
+    public get currentStateName(): string | undefined {
+        return this.$currentStateName;
     }
 }

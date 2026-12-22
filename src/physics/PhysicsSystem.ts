@@ -36,6 +36,43 @@ export default class PhysicsSystem extends System<[Body, Transform]> {
         this.#broadphase.onEntityRemoved(entity, components);
     }
 
+    public findEntitiesFromRaycast(ray: Ray): Entity[] {
+        const result: Entity[] = [];
+
+        this.ecsManager?.entities.forEach((entity) => {
+            const transform = entity.getComponent(Transform);
+            const body = entity.getComponent(Body);
+
+            if (!transform || !body) {
+                return;
+            }
+
+            if (ray.getSphereIntersection(entity)) {
+                result.push(entity);
+            }
+        });
+
+        return result.sort((a, b) => {
+            const aTransform = a.getComponent(Transform);
+            const bTransform = b.getComponent(Transform);
+
+            if (!aTransform || !bTransform) {
+                throw new Error("Transform not found");
+            }
+
+            const aDistance = vec3.distance(
+                ray.origin,
+                aTransform.getWorldPosition()
+            );
+            const bDistance = vec3.distance(
+                ray.origin,
+                bTransform.getWorldPosition()
+            );
+
+            return aDistance - bDistance;
+        });
+    }
+
     protected onLoop(
         components: [Body, Transform][],
         entities: Entity[],
@@ -86,43 +123,6 @@ export default class PhysicsSystem extends System<[Body, Transform]> {
                 entity1.addComponent(new Collision(collisionPosition, entity2));
                 entity2.addComponent(new Collision(collisionPosition, entity1));
             }
-        });
-    }
-
-    public findEntitiesFromRaycast(ray: Ray): Entity[] {
-        const result: Entity[] = [];
-
-        this.ecsManager?.entities.forEach((entity) => {
-            const transform = entity.getComponent(Transform);
-            const body = entity.getComponent(Body);
-
-            if (!transform || !body) {
-                return;
-            }
-
-            if (ray.getSphereIntersection(entity)) {
-                result.push(entity);
-            }
-        });
-
-        return result.sort((a, b) => {
-            const aTransform = a.getComponent(Transform);
-            const bTransform = b.getComponent(Transform);
-
-            if (!aTransform || !bTransform) {
-                throw new Error("Transform not found");
-            }
-
-            const aDistance = vec3.distance(
-                ray.origin,
-                aTransform.getWorldPosition()
-            );
-            const bDistance = vec3.distance(
-                ray.origin,
-                bTransform.getWorldPosition()
-            );
-
-            return aDistance - bDistance;
         });
     }
 

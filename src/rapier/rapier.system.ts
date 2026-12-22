@@ -85,15 +85,6 @@ export default class RapierSystem extends System<[RapierComponent, Transform]> {
 
     readonly #contactForceListeners = new Set<ContactForceListener>();
 
-    readonly #dispatchContactForce = (event: TempContactForceEvent): void => {
-        const collider1 = event.collider1();
-        const collider2 = event.collider2();
-        const forceMagnitude = event.totalForceMagnitude();
-        this.#contactForceListeners.forEach((listener) =>
-            listener(collider1, collider2, forceMagnitude)
-        );
-    };
-
     readonly #components = new Set<RapierComponent>();
 
     #accumulator = 0;
@@ -125,10 +116,6 @@ export default class RapierSystem extends System<[RapierComponent, Transform]> {
                     );
             }
         );
-    }
-
-    public get world(): World | undefined {
-        return this.#world;
     }
 
     /** Called immediately after each fixed physics step. Returns an unsubscribe function. */
@@ -285,5 +272,18 @@ export default class RapierSystem extends System<[RapierComponent, Transform]> {
             transform.setPosition(this.#position);
             transform.setRotationQuat(this.#rotation);
         }
+    }
+
+    readonly #dispatchContactForce = (event: TempContactForceEvent): void => {
+        const collider1 = event.collider1();
+        const collider2 = event.collider2();
+        const forceMagnitude = event.totalForceMagnitude();
+        this.#contactForceListeners.forEach((listener) =>
+            listener(collider1, collider2, forceMagnitude)
+        );
+    };
+
+    public get world(): World | undefined {
+        return this.#world;
     }
 }

@@ -1,7 +1,7 @@
+import { Quat, Vec3 } from "ts-gl-matrix";
 import { Component, Entity } from "../../core";
 import { Transform } from "../../math";
 import NetworkComponent from "../network.component";
-import { Quat, Vec3 } from "ts-gl-matrix";
 
 const TRANSFORM_EPSILON = 0.00001;
 
@@ -38,11 +38,13 @@ export default class NetworkTransform extends NetworkComponent<TransformData> {
 
     public onAddedToEntity(entity: Entity) {
         if (this.#clonedData) {
-            entity.addComponent(new Transform(
-                this.#clonedData.position,
-                this.#clonedData.rotation,
-                this.#clonedData.scale,
-            ));
+            entity.addComponent(
+                new Transform(
+                    this.#clonedData.position,
+                    this.#clonedData.rotation,
+                    this.#clonedData.scale
+                )
+            );
         } else if (!entity.getComponent(Transform)) {
             entity.addComponent(new Transform());
         }
@@ -64,62 +66,6 @@ export default class NetworkTransform extends NetworkComponent<TransformData> {
         transform.setWorldPosition([...data.position]);
         transform.setWorldRotation([...data.rotation]);
         transform.setWorldScale([...data.scale]);
-    }
-
-    protected override replay(
-        previousData: TransformData,
-        data: TransformData
-    ): void {
-        const transform = this.entity?.getComponent(Transform);
-        if (!transform) {
-            return;
-        }
-
-        const positionDelta = Vec3.sub(
-            Vec3.create(),
-            data.position,
-            previousData.position
-        );
-        transform.setWorldPosition(
-            Vec3.add(
-                Vec3.create(),
-                transform.getWorldPosition(),
-                positionDelta
-            )
-        );
-
-        const inversePreviousRotation = Quat.invert(
-            Quat.create(),
-            previousData.rotation
-        );
-        const rotationDelta = Quat.multiply(
-            Quat.create(),
-            inversePreviousRotation,
-            data.rotation
-        );
-        transform.setWorldRotation(
-            Quat.multiply(
-                Quat.create(),
-                transform.getWorldRotation(),
-                rotationDelta
-            )
-        );
-
-        const currentScale = transform.getWorldScale();
-        transform.setWorldScale([
-            previousData.scale[0] === 0
-                ? data.scale[0]
-                : currentScale[0] *
-                  (data.scale[0] / previousData.scale[0]),
-            previousData.scale[1] === 0
-                ? data.scale[1]
-                : currentScale[1] *
-                  (data.scale[1] / previousData.scale[1]),
-            previousData.scale[2] === 0
-                ? data.scale[2]
-                : currentScale[2] *
-                  (data.scale[2] / previousData.scale[2]),
-        ]);
     }
 
     public isDirty(lastData: TransformData): boolean {
@@ -184,5 +130,54 @@ export default class NetworkTransform extends NetworkComponent<TransformData> {
             };
         }
         return clone;
+    }
+
+    protected override replay(
+        previousData: TransformData,
+        data: TransformData
+    ): void {
+        const transform = this.entity?.getComponent(Transform);
+        if (!transform) {
+            return;
+        }
+
+        const positionDelta = Vec3.sub(
+            Vec3.create(),
+            data.position,
+            previousData.position
+        );
+        transform.setWorldPosition(
+            Vec3.add(Vec3.create(), transform.getWorldPosition(), positionDelta)
+        );
+
+        const inversePreviousRotation = Quat.invert(
+            Quat.create(),
+            previousData.rotation
+        );
+        const rotationDelta = Quat.multiply(
+            Quat.create(),
+            inversePreviousRotation,
+            data.rotation
+        );
+        transform.setWorldRotation(
+            Quat.multiply(
+                Quat.create(),
+                transform.getWorldRotation(),
+                rotationDelta
+            )
+        );
+
+        const currentScale = transform.getWorldScale();
+        transform.setWorldScale([
+            previousData.scale[0] === 0
+                ? data.scale[0]
+                : currentScale[0] * (data.scale[0] / previousData.scale[0]),
+            previousData.scale[1] === 0
+                ? data.scale[1]
+                : currentScale[1] * (data.scale[1] / previousData.scale[1]),
+            previousData.scale[2] === 0
+                ? data.scale[2]
+                : currentScale[2] * (data.scale[2] / previousData.scale[2]),
+        ]);
     }
 }

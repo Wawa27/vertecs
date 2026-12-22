@@ -16,6 +16,21 @@ export default class ThreeObject3DComponent extends Component {
         this.#object3D = object3D;
     }
 
+    public clone(): ThreeObject3DComponent {
+        const mesh = this.object3D as Mesh;
+        const clonedMesh = SkeletonUtils.clone(mesh) as Mesh;
+        const { material } = mesh;
+
+        if (material instanceof Material) {
+            clonedMesh.material = material.clone();
+        } else if (Array.isArray(material)) {
+            const materials = material as Material[];
+            clonedMesh.material = materials.map((material) => material.clone());
+        }
+
+        return new ThreeObject3DComponent(clonedMesh);
+    }
+
     public get object3D(): Object3D {
         return this.#object3D;
     }
@@ -31,20 +46,5 @@ export default class ThreeObject3DComponent extends Component {
 
     public set isVisible(value: boolean) {
         this.#isVisible = value;
-    }
-
-    public clone(): ThreeObject3DComponent {
-        const mesh = this.object3D as Mesh;
-        const clonedMesh = SkeletonUtils.clone(mesh) as Mesh;
-        const { material } = mesh;
-
-        if (material instanceof Material) {
-            clonedMesh.material = material.clone();
-        } else if (Array.isArray(material)) {
-            const materials = material as Material[];
-            clonedMesh.material = materials.map((material) => material.clone());
-        }
-
-        return new ThreeObject3DComponent(clonedMesh);
     }
 }

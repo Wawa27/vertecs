@@ -12,7 +12,7 @@
     "start:example-network-client": "tsx examples/network/hello-network/client/Main",
     "start:example-network-scenario-simple": "tsx examples/network/scenario-simple/Main.ts",
     "test": "mocha --import=tsx test/**/*.spec.ts --exit --recursive",
-    "lint": "tsc --noEmit && eslint src/**/*.ts test/**/*.ts examples/**/*.ts --ignore-pattern dist/ --fix && prettier --write src/**/*.ts test/**/*.ts examples/**/*.ts --ignore-pattern dist/",
+    "lint": "tsc --noEmit && eslint . --ext .js,.ts --ignore-pattern dist/ --fix",
     "build:examples": "rollup -c rollup.config.examples.js",
     "dev:examples": "rollup -c rollup.config.examples.js --watch",
     "prepare": "husky install"

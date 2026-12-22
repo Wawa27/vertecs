@@ -93,17 +93,6 @@ export default class AoiServerNetworkSystem extends ServerNetworkSystem {
         await super.onStop();
     }
 
-    /**
-     * Returns the entity ids a given client should currently receive.
-     * Default: every networked entity (no AOI filtering). Override to cull.
-     */
-    protected getRelevantEntityIdsForClient(
-        clientHandler: AoiClientHandler,
-        entities: Entity[]
-    ): Set<string> {
-        return new Set(entities.map((entity) => entity.id));
-    }
-
     public override onEntityEligible(
         entity: Entity,
         components: [IsNetworked]
@@ -138,6 +127,17 @@ export default class AoiServerNetworkSystem extends ServerNetworkSystem {
                 }
             });
         }
+    }
+
+    /**
+     * Returns the entity ids a given client should currently receive.
+     * Default: every networked entity (no AOI filtering). Override to cull.
+     */
+    protected getRelevantEntityIdsForClient(
+        clientHandler: AoiClientHandler,
+        entities: Entity[]
+    ): Set<string> {
+        return new Set(entities.map((entity) => entity.id));
     }
 
     protected override onLoop(

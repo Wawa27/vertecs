@@ -48,6 +48,8 @@ export default abstract class Body extends SerializableComponent<PhysicsData> {
         return false;
     }
 
+    public abstract clone(): Component;
+
     public get mass(): number {
         return this.$mass;
     }
@@ -59,6 +61,4 @@ export default abstract class Body extends SerializableComponent<PhysicsData> {
     public set movable(movable: boolean) {
         this.$movable = movable;
     }
-
-    public abstract clone(): Component;
 }

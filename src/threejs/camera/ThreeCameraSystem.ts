@@ -53,6 +53,20 @@ export default class ThreeCameraSystem extends System<
         this.#cameraEntity = entity;
     }
 
+    public getForwardVector(): Vec3 {
+        const cameraComponent = this.#cameraEntity?.getComponent(ThreeCamera);
+        const camera = cameraComponent?.camera;
+
+        if (!camera) {
+            throw new Error("Camera not found");
+        }
+
+        const vector = new Vector3();
+        camera.getWorldDirection(vector);
+
+        return vec3.fromValues(vector.x, vector.y, vector.z);
+    }
+
     protected onLoop(
         components: [ThreeCamera, Transform][],
         entities: Entity[],
@@ -70,11 +84,10 @@ export default class ThreeCameraSystem extends System<
             return;
         }
 
-        const targetWorldPosition = targetTransform?.getWorldPosition();
-
-        if (targetWorldPosition && targetTransform) {
+        if (targetTransform) {
+            const [targetX, targetY, targetZ] =
+                targetTransform.getWorldPosition();
             const targetWorldRotation = targetTransform.getWorldRotation();
-            const targetWorldPosition = targetTransform.getWorldPosition();
             const cameraWorldPosition = cameraTransform.getWorldPosition();
 
             const clampedDeltaTime = Math.min(deltaTime, 33.33);
@@ -83,15 +96,14 @@ export default class ThreeCameraSystem extends System<
                 this.#followTargetY === undefined
             ) {
                 this.#followTarget = cameraComponent.lookAt;
-                this.#followTargetY = targetWorldPosition[1];
+                this.#followTargetY = targetY;
             } else if (cameraComponent.verticalFollowHalfLifeMs > 0) {
                 const alpha =
                     1 -
                     2 **
                         (-clampedDeltaTime /
                             cameraComponent.verticalFollowHalfLifeMs);
-                const requested =
-                    (targetWorldPosition[1] - this.#followTargetY) * alpha;
+                const requested = (targetY - this.#followTargetY) * alpha;
                 const maximum =
                     cameraComponent.maxVerticalFollowSpeed *
                     (clampedDeltaTime / 1000);
@@ -100,12 +112,12 @@ export default class ThreeCameraSystem extends System<
                     Math.min(maximum, requested)
                 );
             } else {
-                this.#followTargetY = targetWorldPosition[1];
+                this.#followTargetY = targetY;
             }
             const followTarget = vec3.fromValues(
-                targetWorldPosition[0],
+                targetX,
                 this.#followTargetY,
-                targetWorldPosition[2]
+                targetZ
             );
 
             const currentOffset = vec3.sub(
@@ -156,19 +168,5 @@ export default class ThreeCameraSystem extends System<
 
     public get cameraEntity(): Entity | undefined {
         return this.#cameraEntity;
-    }
-
-    public getForwardVector(): Vec3 {
-        const cameraComponent = this.#cameraEntity?.getComponent(ThreeCamera);
-        const camera = cameraComponent?.camera;
-
-        if (!camera) {
-            throw new Error("Camera not found");
-        }
-
-        const vector = new Vector3();
-        camera.getWorldDirection(vector);
-
-        return vec3.fromValues(vector.x, vector.y, vector.z);
     }
 }

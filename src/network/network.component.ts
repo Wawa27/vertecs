@@ -86,11 +86,6 @@ export default abstract class NetworkComponent<
         }
     }
 
-    /** Reapply one predicted client change after an authoritative update. */
-    protected replay(_previousData: T, data: T): void {
-        this.read(data);
-    }
-
     /**
      * Server-side only. Return true if the component can be updated from the client.
      * @param data
@@ -101,6 +96,16 @@ export default abstract class NetworkComponent<
      * Check for data synchronization, return true if the data is dirty and need to be sent over the networking
      */
     public abstract isDirty(lastData: T): boolean;
+
+    /** Force the server to send the current value, even if it is unchanged. */
+    public requestNetworkUpdate(): void {
+        this.#networkUpdateRevision += 1;
+    }
+
+    /** Reapply one predicted client change after an authoritative update. */
+    protected replay(_previousData: T, data: T): void {
+        this.read(data);
+    }
 
     public get scope(): NetworkScope {
         return this.#scope;
@@ -128,11 +133,6 @@ export default abstract class NetworkComponent<
 
     public set updateTimestamp(value: number | undefined) {
         this.$updateTimestamp = value ?? -1;
-    }
-
-    /** Force the server to send the current value, even if it is unchanged. */
-    public requestNetworkUpdate(): void {
-        this.#networkUpdateRevision += 1;
     }
 
     public get networkUpdateRevision(): number {

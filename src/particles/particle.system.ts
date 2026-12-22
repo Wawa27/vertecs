@@ -9,16 +9,6 @@ import { ThreeObject3DComponent } from "../threejs";
 export default class ParticleSystem extends System<
     [ParticleComponent, Transform, ThreeObject3DComponent]
 > {
-    public constructor() {
-        super([ParticleComponent, Transform, ThreeObject3DComponent]);
-    }
-
-    public onAddedToEcsManager(ecsManager: EcsManager) {
-        ecsManager.addSystem(new ParticleEmitterSystem());
-
-        this.dependencies.push(ParticleEmitterSystem);
-    }
-
     readonly #up = new Vector3(0, 1, 0);
 
     readonly #axis = new Vector3();
@@ -28,6 +18,16 @@ export default class ParticleSystem extends System<
     readonly #delta = new Vec3();
 
     readonly #scale = new Vec3();
+
+    public constructor() {
+        super([ParticleComponent, Transform, ThreeObject3DComponent]);
+    }
+
+    public onAddedToEcsManager(ecsManager: EcsManager) {
+        ecsManager.addSystem(new ParticleEmitterSystem());
+
+        this.dependencies.push(ParticleEmitterSystem);
+    }
 
     protected onLoop(
         components: [ParticleComponent, Transform, ThreeObject3DComponent][],

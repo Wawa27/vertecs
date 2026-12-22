@@ -35,11 +35,11 @@ export default class ThreeInstancedMeshComponent extends ThreeObject3DComponent 
         this.#instances[index].isDirty = false;
     }
 
-    public get instances(): { transform: Transform; isDirty: boolean }[] {
-        return this.#instances;
-    }
-
     public clone(): ThreeInstancedMeshComponent {
         return new ThreeInstancedMeshComponent(this.object3D as InstancedMesh);
+    }
+
+    public get instances(): { transform: Transform; isDirty: boolean }[] {
+        return this.#instances;
     }
 }

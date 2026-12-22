@@ -1,4 +1,4 @@
-import System from "./System";
+import System, { DEFAULT_SERVER_TPS, tickAnchor } from "./System";
 import type { EntityOptions } from "./Entity";
 import Entity from "./Entity";
 import type { ComponentClass } from "./Component";
@@ -27,6 +27,26 @@ export default class EcsManager {
 
     #exclusive?: System<any>;
 
+    readonly #maxTps: number;
+
+    #period = 0;
+
+    #tickTime?: number;
+
+    // Only animation frames use bare numbers, even when timers return numeric IDs.
+    #loopHandle?: number | { timer: ReturnType<typeof setTimeout> };
+
+    /** Node schedules at the highest system rate, optionally capped by maxTps. */
+    public constructor({ maxTps }: { maxTps?: number } = {}) {
+        if (maxTps !== undefined && (!Number.isFinite(maxTps) || maxTps <= 0)) {
+            throw new RangeError("maxTps must be finite and positive");
+        }
+        this.#maxTps = maxTps ?? Infinity;
+        this.ecsGroups = new Map();
+        this.isStarted = false;
+        this.#loopTime = 0;
+    }
+
     /** Keep one system ticking while the rest of the world is suspended. */
     public suspendExcept(system: System<any>): void {
         this.#exclusive = system;
@@ -41,12 +61,6 @@ export default class EcsManager {
                 system.lastUpdateTime = now;
             })
         );
-    }
-
-    public constructor() {
-        this.ecsGroups = new Map();
-        this.isStarted = false;
-        this.#loopTime = 0;
     }
 
     /**
@@ -91,6 +105,7 @@ export default class EcsManager {
         });
 
         await system.initialize();
+        this.refreshTickRate();
     }
 
     public removeSystem(SystemConstructor: SystemConstructor<any>): void {
@@ -120,12 +135,14 @@ export default class EcsManager {
         });
 
         system.stop();
+        this.refreshTickRate();
     }
 
     /**
      * The entry point of the ECS engine
      */
     public async start(): Promise<void> {
+        if (this.isStarted) return;
         this.isStarted = true;
 
         Array.from(this.ecsGroups.values()).forEach((ecsGroup) => {
@@ -135,10 +152,33 @@ export default class EcsManager {
                 }
             });
         });
-        setTimeout(this.loop.bind(this));
+        if (typeof requestAnimationFrame === "undefined") {
+            this.refreshTickRate();
+        } else {
+            this.#loopHandle = { timer: setTimeout(this.loop) };
+        }
+    }
+
+    /** Called only when the set of requested rates changes. */
+    public refreshTickRate(): void {
+        if (!this.isStarted || typeof requestAnimationFrame !== "undefined")
+            return;
+        let fastest = 0;
+        this.ecsGroups.forEach(({ systems }) =>
+            systems.forEach(({ tps }) => {
+                if (Number.isFinite(tps)) fastest = Math.max(fastest, tps);
+            })
+        );
+        const period =
+            1000 / Math.min(fastest || DEFAULT_SERVER_TPS, this.#maxTps);
+        if (this.ecsGroups.size && this.#period === period) return;
+        this.#period = period;
+        this.#updateTimer();
     }
 
     public async stop(): Promise<void> {
+        this.isStarted = false;
+        this.#updateTimer();
         Array.from(this.ecsGroups.values()).forEach((ecsGroup) => {
             ecsGroup.systems.forEach(async (system) => {
                 if (system.hasStarted) {
@@ -146,7 +186,6 @@ export default class EcsManager {
                 }
             });
         });
-        this.isStarted = false;
     }
 
     /**
@@ -221,14 +260,11 @@ export default class EcsManager {
      * Loop through all the systems and call their loop method, this method should not be called manually,
      * see {@link start}
      */
-    public loop() {
+    public readonly loop = () => {
         const start = performance.now();
-        if (this.ecsGroups.size === 0) {
-            throw new Error("No system found");
-        }
-
-        if (!this.isStarted) {
-            return;
+        if (!this.isStarted) return;
+        if (this.#period) {
+            this.#tickTime = tickAnchor(this.#tickTime, this.#period, start);
         }
 
         const systems: System<any>[] = [];
@@ -249,12 +285,8 @@ export default class EcsManager {
 
         this.#loopTime = performance.now() - start;
 
-        if (typeof requestAnimationFrame === "undefined") {
-            setImmediate(this.loop.bind(this));
-        } else {
-            requestAnimationFrame(this.loop.bind(this));
-        }
-    }
+        this.#updateTimer();
+    };
 
     /**
      * Check if an entity components is eligible to a group filter
@@ -328,6 +360,37 @@ export default class EcsManager {
                 ecsGroup.components.splice(entityToDeleteIndex, 1);
             }
         });
+    }
+
+    #updateTimer(): void {
+        if (this.isStarted && typeof requestAnimationFrame !== "undefined") {
+            this.#loopHandle = requestAnimationFrame(this.loop);
+            return;
+        }
+        const handle = this.#loopHandle;
+        if (typeof handle === "number") cancelAnimationFrame(handle);
+        else if (handle) clearTimeout(handle.timer);
+
+        if (!this.isStarted || !this.ecsGroups.size) {
+            this.#loopHandle = undefined;
+            this.#period = 0;
+            this.#tickTime = undefined;
+            return;
+        }
+        const now = performance.now();
+        const deadline =
+            this.#tickTime === undefined ? now : this.#tickTime + this.#period;
+        const timer = setTimeout(
+            this.loop,
+            Math.max(0, Math.ceil(deadline - now))
+        );
+        if (typeof handle === "object") handle.timer = timer;
+        else this.#loopHandle = { timer };
+    }
+
+    /** Shared scheduled time for server systems. Browsers use wall time. */
+    public get tickTime(): number | undefined {
+        return this.#tickTime;
     }
 
     public get entities(): Entity[] {

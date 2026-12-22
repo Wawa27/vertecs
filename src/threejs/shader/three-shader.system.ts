@@ -7,7 +7,11 @@ export default class ThreeShaderSystem extends System<
     [ThreeObject3DComponent, ThreeShaderComponent]
 > {
     public constructor(tps?: number, dependencies?: SystemConstructor<any>[]) {
-        super([ThreeObject3DComponent, ThreeShaderComponent], tps, dependencies);
+        super(
+            [ThreeObject3DComponent, ThreeShaderComponent],
+            tps,
+            dependencies
+        );
     }
 
     onEntityEligible(
