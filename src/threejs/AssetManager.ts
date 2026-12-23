@@ -3,6 +3,7 @@ import {
     Box3,
     CubeTexture,
     CubeTextureLoader,
+    FileLoader,
     Group,
     Mesh,
     MeshStandardMaterial,
@@ -41,8 +42,12 @@ export default class AssetManager {
         AssetManager.cubeTextureLoader = new CubeTextureLoader();
     }
 
-    public static async loadGltf(url: string, assetName: string) {
-        const gltf = await AssetManager.asyncLoadGltf(url);
+    public static async loadGltf(
+        url: string,
+        assetName: string,
+        onProgress?: (loaded: number, total: number) => void
+    ) {
+        const gltf = await AssetManager.asyncLoadGltf(url, onProgress);
 
         gltf.scene.animations = gltf.animations;
         gltf.scene.animations.forEach((clip) => {
@@ -76,8 +81,12 @@ export default class AssetManager {
         this.#assets.set(assetName, entity);
     }
 
-    public static async loadFbx(url: string, assetName: string) {
-        const group = await AssetManager.asyncLoadFbx(url);
+    public static async loadFbx(
+        url: string,
+        assetName: string,
+        onProgress?: (loaded: number, total: number) => void
+    ) {
+        const group = await AssetManager.asyncLoadFbx(url, onProgress);
 
         group.updateMatrixWorld();
 
@@ -103,7 +112,11 @@ export default class AssetManager {
         this.#assets.set(assetName, entity);
     }
 
-    public static async loadAssets(urls: string[]) {
+    public static async loadAssets(
+        urls: string[],
+        onProgress?: (progress: number) => void,
+        onActivity?: () => void
+    ) {
         const skyboxGroups = new Map<string, string[]>();
         const singleFiles: string[] = [];
 
@@ -123,7 +136,33 @@ export default class AssetManager {
             }
         });
 
-        const loaders = singleFiles.map((url) => {
+        const total = singleFiles.length + skyboxGroups.size;
+        const resourceProgress = new Array(total).fill(0) as number[];
+        const reportAggregate = (index: number, value: number) => {
+            resourceProgress[index] = Math.max(
+                resourceProgress[index]!,
+                Math.min(1, value)
+            );
+            onProgress?.(
+                resourceProgress.reduce((sum, progress) => sum + progress, 0) /
+                    total
+            );
+        };
+        const monitor = (index: number) => {
+            if (!onProgress && !onActivity) return undefined;
+            let previous = 0;
+            return (loaded: number, bytes: number) => {
+                if (loaded <= previous) return;
+                previous = loaded;
+                onActivity?.();
+                if (bytes > 0) reportAggregate(index, loaded / bytes);
+            };
+        };
+        const track = (loader: Promise<unknown>, index: number) =>
+            loader.then(() => {
+                reportAggregate(index, 1);
+            });
+        const loaders = singleFiles.map((url, index) => {
             const ext = url.split(".").pop()?.toLowerCase();
             const name = url
                 .split("/")
@@ -131,31 +170,60 @@ export default class AssetManager {
                 .replace(/\.[^.]+$/, "");
 
             if (ext === "fbx") {
-                return AssetManager.loadFbx(url, name);
+                return track(
+                    AssetManager.loadFbx(url, name, monitor(index)),
+                    index
+                );
             }
             if (ext === "glb" || ext === "gltf") {
-                return AssetManager.loadGltf(url, name);
+                return track(
+                    AssetManager.loadGltf(url, name, monitor(index)),
+                    index
+                );
             }
-            return AssetManager.loadTexture(url, name);
+            return track(
+                AssetManager.loadTexture(url, name, monitor(index)),
+                index
+            );
         });
 
-        skyboxGroups.forEach((faceUrls, dirName) => {
-            const ordered = [
-                faceUrls.find((u) => u.endsWith("/px.png"))!,
-                faceUrls.find((u) => u.endsWith("/nx.png"))!,
-                faceUrls.find((u) => u.endsWith("/py.png"))!,
-                faceUrls.find((u) => u.endsWith("/ny.png"))!,
-                faceUrls.find((u) => u.endsWith("/pz.png"))!,
-                faceUrls.find((u) => u.endsWith("/nz.png"))!,
-            ];
-            loaders.push(AssetManager.loadCubeTexture(ordered, dirName));
-        });
+        Array.from(skyboxGroups.entries()).forEach(
+            ([dirName, faceUrls], groupIndex) => {
+                const ordered = [
+                    faceUrls.find((u) => u.endsWith("/px.png"))!,
+                    faceUrls.find((u) => u.endsWith("/nx.png"))!,
+                    faceUrls.find((u) => u.endsWith("/py.png"))!,
+                    faceUrls.find((u) => u.endsWith("/ny.png"))!,
+                    faceUrls.find((u) => u.endsWith("/pz.png"))!,
+                    faceUrls.find((u) => u.endsWith("/nz.png"))!,
+                ];
+                const index = singleFiles.length + groupIndex;
+                loaders.push(
+                    track(
+                        AssetManager.loadCubeTexture(
+                            ordered,
+                            dirName,
+                            monitor(index)
+                        ),
+                        index
+                    )
+                );
+            }
+        );
 
         await Promise.all(loaders);
     }
 
-    public static async loadTexture(url: string, assetName: string) {
-        const texture = await AssetManager.asyncLoadTexture(url);
+    public static async loadTexture(
+        url: string,
+        assetName: string,
+        onProgress?: (loaded: number, total: number) => void
+    ) {
+        const texture = await AssetManager.loadImages(
+            [url],
+            (sources) => AssetManager.textureLoader.loadAsync(sources[0]!),
+            onProgress
+        );
 
         const entity = new Entity();
         entity.addComponent(new ThreeObject3DComponent(texture as any));
@@ -163,10 +231,18 @@ export default class AssetManager {
         this.#assets.set(assetName, entity);
     }
 
-    public static async loadCubeTexture(urls: string[], assetName: string) {
-        const texture = await AssetManager.asyncLoadCubeTexture(urls);
+    public static async loadCubeTexture(
+        urls: string[],
+        assetName: string,
+        onProgress?: (loaded: number, total: number) => void
+    ) {
+        const texture = await AssetManager.loadImages(
+            urls,
+            (sources) => AssetManager.cubeTextureLoader.loadAsync(sources),
+            onProgress
+        );
 
-        this.#cubeTextures.set(assetName, texture as unknown as CubeTexture);
+        this.#cubeTextures.set(assetName, texture);
 
         const entity = new Entity();
         entity.addComponent(new ThreeObject3DComponent(texture as any));
@@ -236,17 +312,23 @@ export default class AssetManager {
         return AssetManager.#assets.set(assetName, entity);
     }
 
-    private static asyncLoadGltf = (url: string): Promise<GLTF> =>
+    private static asyncLoadGltf = (
+        url: string,
+        onProgress?: (loaded: number, total: number) => void
+    ): Promise<GLTF> =>
         new Promise((resolve, reject) => {
             AssetManager.gltfLoader.load(
                 url,
                 (data) => resolve(data),
-                undefined,
+                (event) => onProgress?.(event.loaded, event.total),
                 reject
             );
         });
 
-    private static asyncLoadFbx = (url: string): Promise<Group> =>
+    private static asyncLoadFbx = (
+        url: string,
+        onProgress?: (loaded: number, total: number) => void
+    ): Promise<Group> =>
         new Promise((resolve, reject) => {
             // @ts-ignore
             AssetManager.fbxLoader.load(
@@ -254,9 +336,7 @@ export default class AssetManager {
                 (data: Group) => {
                     resolve(data); // Resolve the Promise with the loaded object
                 },
-                (xhr: ProgressEvent) => {
-                    console.log(`${(xhr.loaded / xhr.total) * 100}% loaded`); // Progress log
-                },
+                (xhr: ProgressEvent) => onProgress?.(xhr.loaded, xhr.total),
                 (error: unknown) => {
                     reject(error); // Reject the Promise if there's an error
                 }
@@ -285,23 +365,39 @@ export default class AssetManager {
         });
     }
 
-    private static asyncLoadTexture = (url: string): Promise<Texture> =>
-        new Promise((resolve, reject) => {
-            AssetManager.textureLoader.load(
-                url,
-                (data) => resolve(data),
-                undefined,
-                reject
+    // Three's image loaders ignore progress events. Download once via
+    // FileLoader, then give the normal decoders local URLs for those bytes.
+    private static async loadImages<T>(
+        urls: string[],
+        decode: (sources: string[]) => Promise<T>,
+        onProgress?: (loaded: number, total: number) => void
+    ): Promise<T> {
+        if (!onProgress) return decode(urls);
+        const loader = new FileLoader().setResponseType("blob");
+        const loaded = urls.map(() => 0);
+        const totals = urls.map(() => 0);
+        const sum = (values: number[]) => values.reduce((a, b) => a + b, 0);
+        const blobs = await Promise.all(
+            urls.map((url, index) =>
+                loader.loadAsync(url, (event) => {
+                    loaded[index] = event.loaded;
+                    totals[index] = event.total;
+                    onProgress(
+                        sum(loaded),
+                        totals.every((value) => value > 0) ? sum(totals) : 0
+                    );
+                })
+            )
+        );
+        const sources: string[] = [];
+        try {
+            // FileLoader's declarations omit the blob response type.
+            blobs.forEach((blob) =>
+                sources.push(URL.createObjectURL(blob as unknown as Blob))
             );
-        });
-
-    private static asyncLoadCubeTexture = (urls: string[]): Promise<Texture> =>
-        new Promise((resolve, reject) => {
-            AssetManager.cubeTextureLoader.load(
-                urls,
-                (data) => resolve(data as unknown as Texture),
-                undefined,
-                reject
-            );
-        });
+            return await decode(sources);
+        } finally {
+            sources.forEach((source) => URL.revokeObjectURL(source));
+        }
+    }
 }
