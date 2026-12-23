@@ -72,7 +72,7 @@ export default class ServerNetworkSystem extends NetworkSystem {
             port: this.#port,
             perMessageDeflate: {
                 zlibDeflateOptions: {
-                    chunkSize: 1024,
+                    chunkSize: 64 * 1024,
                     memLevel: 7,
                     level: 3,
                 },
