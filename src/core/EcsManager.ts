@@ -179,13 +179,13 @@ export default class EcsManager {
     public async stop(): Promise<void> {
         this.isStarted = false;
         this.#updateTimer();
-        Array.from(this.ecsGroups.values()).forEach((ecsGroup) => {
-            ecsGroup.systems.forEach(async (system) => {
-                if (system.hasStarted) {
-                    await system.stop();
-                }
+        const stopping: Promise<void>[] = [];
+        this.ecsGroups.forEach((group) => {
+            group.systems.forEach((system) => {
+                if (system.hasStarted) stopping.push(system.stop());
             });
         });
+        await Promise.all(stopping);
     }
 
     /**

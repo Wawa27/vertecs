@@ -40,3 +40,4 @@ export {
     CommandRegistry,
     SetupCommand,
 };
+export { default as SerializedNetworkEntity } from "./SerializedNetworkEntity";

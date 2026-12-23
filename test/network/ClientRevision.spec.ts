@@ -46,8 +46,8 @@ class FakeBrowserWebSocket {
         this.#emit("message", { data: JSON.stringify(snapshot) });
     }
 
-    public close(): void {
-        this.#emit("close");
+    public close(code = 1000): void {
+        this.#emit("close", { code });
     }
 
     #emit(event: string, data?: any): void {
@@ -58,13 +58,17 @@ class FakeBrowserWebSocket {
 class RevisionClientNetworkSystem extends ClientNetworkSystem {
     public budgetServerWork = false;
 
+    public closeCode?: number;
+
     public constructor() {
         super([NetworkTransform], "ws://test");
     }
 
     protected onConnect(): void {}
 
-    protected onDisconnect(): void {}
+    protected onDisconnect(code?: number): void {
+        this.closeCode = code;
+    }
 
     protected onNewEntity(): void {}
 
@@ -320,7 +324,8 @@ describe("client snapshot revisions", () => {
                 replica?.getComponent(Transform)?.getWorldPosition()[0]
             ).to.equal(3);
             socket.receive(snapshot(2, "queued"));
-            socket.close();
+            socket.close(4001);
+            expect(system.closeCode).to.equal(4001);
             socket.receive(snapshot(2, "late"));
             system.loop([], []);
             expect(manager.entities.map((entity) => entity.id)).to.have.members(

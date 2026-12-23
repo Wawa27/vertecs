@@ -12,6 +12,19 @@ const { expect } = chai;
 describe("EcsManager", () => {
     let ecsManager: EcsManager;
 
+    it("waits for asynchronous system shutdown", async () => {
+        const manager = new EcsManager();
+        const system = new CounterSystem();
+        let finished = false;
+        system.onStop = async () => {
+            await new Promise((resolve) => setTimeout(resolve, 1));
+            finished = true;
+        };
+        await manager.addSystem(system);
+        await manager.stop();
+        expect(finished).to.equal(true);
+    });
+
     describe("Eligibility", () => {
         beforeEach(() => {
             ecsManager = new EcsManager();
