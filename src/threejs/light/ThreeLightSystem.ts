@@ -20,15 +20,9 @@ export default class ThreeLightSystem extends System<
     }
 
     public onEntityEligible(
-        entity: Entity,
-        components: [ThreeLightComponent, Transform]
+        _entity: Entity,
+        [lightComponent]: [ThreeLightComponent, Transform]
     ) {
-        const lightComponent = entity.getComponent(ThreeLightComponent);
-
-        if (!lightComponent) {
-            throw new Error("Entity is missing a ThreeLightComponent");
-        }
-
         this.#scene.add(lightComponent.light);
 
         if (lightComponent.target) {
@@ -40,16 +34,10 @@ export default class ThreeLightSystem extends System<
     }
 
     public onEntityNoLongerEligible(
-        entity: Entity,
-        components: [ThreeLightComponent, Transform]
+        _entity: Entity,
+        [lightComponent]: [ThreeLightComponent, Transform]
     ) {
-        const [threeLightComponent] = components;
-
-        if (!threeLightComponent) {
-            throw new Error("Entity is missing a ThreeLightComponent");
-        }
-
-        this.#scene.remove(threeLightComponent.light);
+        this.#scene.remove(lightComponent.light);
     }
 
     protected onLoop(

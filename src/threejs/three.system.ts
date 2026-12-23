@@ -110,26 +110,18 @@ export default class ThreeSystem extends System<
     }
 
     public onEntityEligible(
-        entity: Entity,
-        components: [Transform, ThreeObject3DComponent]
+        _entity: Entity,
+        [, threeMesh]: [Transform, ThreeObject3DComponent]
     ) {
-        const threeMesh = entity.getComponent(ThreeObject3DComponent);
-
-        if (!threeMesh) {
-            throw new Error("ThreeMesh not found on eligible entity");
-        }
-
         threeMesh.lastAppliedWorldRevision = undefined;
         this.#scene.add(threeMesh.object3D);
     }
 
     public onEntityNoLongerEligible(
-        entity: Entity,
-        components: [Transform, ThreeObject3DComponent]
+        _entity: Entity,
+        [, threeMesh]: [Transform, ThreeObject3DComponent]
     ) {
-        const [, threeComponent] = components;
-
-        this.#scene.remove(threeComponent?.object3D);
+        this.#scene.remove(threeMesh.object3D);
     }
 
     public async onStart(): Promise<void> {}

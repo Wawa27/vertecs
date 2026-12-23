@@ -37,15 +37,8 @@ export default class ThreeCameraSystem extends System<
 
     public onEntityEligible(
         entity: Entity,
-        components: [ThreeCamera, Transform]
+        _components: [ThreeCamera, Transform]
     ) {
-        const cameraComponent = entity.getComponent(ThreeCamera);
-        const transform = entity.getComponent(Transform);
-
-        if (!cameraComponent || !transform) {
-            throw new Error("Camera or transform component not found");
-        }
-
         if (this.#cameraEntity) {
             this.#cameraEntity.removeComponent(ThreeCamera);
         }
