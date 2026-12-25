@@ -101,6 +101,70 @@ function copySnapshot(
 }
 
 describe("network audiences", () => {
+    it("shares one revision for metadata and forced updates, ignoring equal assignments", () => {
+        const server = new AudienceServer();
+        const { source, movement } = createSource();
+        const start = movement.networkUpdateRevision;
+        server.delta(source);
+        movement.ownerId = "write-owner";
+        movement.scope = "private";
+        movement.audience = "public";
+        assert.equal(movement.networkUpdateRevision, start);
+        assert.isUndefined(server.delta(source));
+
+        movement.ownerId = "other";
+        assert.equal(movement.networkUpdateRevision, start + 1);
+        assert.equal(
+            server.delta(source).components.get(NetworkTransform.name)?.ownerId,
+            "other"
+        );
+        movement.scope = "public";
+        assert.equal(movement.networkUpdateRevision, start + 2);
+        assert.equal(
+            server.delta(source).components.get(NetworkTransform.name)?.scope,
+            "public"
+        );
+        const audience = { group };
+        movement.audience = audience;
+        assert.exists(server.delta(source));
+        audience.group = "other";
+        assert.deepEqual(movement.audience, { group });
+        const copy = movement.audience;
+        assert.isTrue(Reflect.set(copy, "group", "other"));
+        assert.deepEqual(movement.audience, { group });
+        movement.audience = { group };
+        assert.equal(movement.networkUpdateRevision, start + 3);
+        assert.isUndefined(server.delta(source));
+        movement.audience = { group: "other" };
+        assert.equal(movement.networkUpdateRevision, start + 4);
+        assert.exists(server.delta(source));
+        const timestamp = movement.updateTimestamp;
+        movement.requestNetworkUpdate();
+        movement.scope = "private";
+        assert.equal(movement.networkUpdateRevision, start + 6);
+        assert.exists(server.delta(source));
+        assert.isAbove(movement.updateTimestamp ?? -1, timestamp ?? -1);
+        assert.isUndefined(server.delta(source));
+    });
+
+    it("republishes restored metadata without a transform change", () => {
+        const server = new AudienceServer();
+        const { source, movement } = createSource();
+        server.delta(source);
+        const snapshot = movement.serialize(true);
+        movement.deserialize({
+            ...snapshot,
+            ownerId: "restored",
+            scope: "public",
+        });
+        const restored = server
+            .delta(source)
+            .components.get(NetworkTransform.name)!;
+        assert.equal(restored.ownerId, "restored");
+        assert.equal(restored.scope, "public");
+        assert.isUndefined(server.delta(source));
+    });
+
     it("filters initial and delta payloads and republishes unchanged data on an audience change", () => {
         const server = new AudienceServer();
         const { source, movement, transform } = createSource();

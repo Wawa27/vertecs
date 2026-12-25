@@ -254,8 +254,7 @@ export default class ServerNetworkSystem extends NetworkSystem {
 
         const { entity } = capture;
         const { component } = source;
-        const { audience } = component;
-        const group = audience === "public" ? undefined : audience.group;
+        const group = component.audienceGroup;
         if (
             entity.id !== entityId ||
             component.entity !== entity ||
@@ -290,22 +289,22 @@ export default class ServerNetworkSystem extends NetworkSystem {
     ): SerializedNetworkComponent<any> | undefined {
         const published = this.#published.get(component);
         const { revision } = component;
-        const { audience } = component;
-        const audienceGroup =
-            audience === "public" ? undefined : audience.group;
+        const updateChanged =
+            published?.networkUpdateRevision !==
+            component.networkUpdateRevision;
         const isDirty =
             !published ||
-            published.networkUpdateRevision !==
-                component.networkUpdateRevision ||
+            (updateChanged &&
+                component.wasUpdateRequestedSince(
+                    published.networkUpdateRevision
+                )) ||
             ((revision === undefined ||
                 revision !== published.checkedRevision) &&
                 component.isDirty(published.payload.data));
         if (
             published &&
+            !updateChanged &&
             published === this.#captures.get(component) &&
-            published.audienceGroup === audienceGroup &&
-            published.payload.ownerId === component.ownerId &&
-            published.payload.scope === component.scope &&
             !isDirty
         ) {
             // A sub-threshold change advances the check, not the published baseline.
@@ -416,19 +415,14 @@ export default class ServerNetworkSystem extends NetworkSystem {
         full: boolean
     ): ComponentCapture {
         const entity = component.entity!;
-        const { audience, networkUpdateRevision } = component;
-        const audienceGroup =
-            audience === "public" ? undefined : audience.group;
+        const { audienceGroup, networkUpdateRevision } = component;
         const snapshot = component.serialize(true);
         const dataJson = JSON.stringify(snapshot.data);
         const previous = this.#captures.get(component);
         if (
             previous?.entity === entity &&
             previous.dataJson === dataJson &&
-            previous.audienceGroup === audienceGroup &&
             previous.networkUpdateRevision === networkUpdateRevision &&
-            previous.payload.ownerId === snapshot.ownerId &&
-            previous.payload.scope === snapshot.scope &&
             (full ||
                 previous.payload.updateTimestamp === snapshot.updateTimestamp)
         )
