@@ -1,10 +1,10 @@
 import { WebSocket } from "ws";
+import type { NetworkRow } from "../network.system";
 import type AoiSystem from "./aoi.system";
 import { EcsManager, Entity } from "../../core";
 import type { ComponentClass } from "../../core/Component";
 import { Transform } from "../../math";
 import type Command from "../commands/Command";
-import IsNetworked from "../is-networked.component";
 import CommandRegistry from "../commands/CommandRegistry";
 import ServerNetworkSystem from "./ServerNetworkSystem";
 import AoiClientHandler from "./AoiClientHandler";
@@ -111,16 +111,16 @@ export default class AoiServerNetworkSystem extends ServerNetworkSystem {
         await super.onStop();
     }
 
-    public override onEntityEligible(
-        entity: Entity,
-        components: [IsNetworked]
-    ) {
+    public override onEntityEligible(entity: Entity, components: NetworkRow) {
         this.#networkedEntities.set(entity.id, entity);
         // Store new networked entities immediately so their initial snapshot
         // is available to clients entering their AOI.
         if (!this.gameState.entities.has(entity.id)) {
             // A reattached entity may already have a delta cursor.
-            const serializedEntity = this.serializeFullEntity(entity);
+            const serializedEntity = this.serializeFullEntity(
+                entity,
+                components
+            );
             if (serializedEntity) {
                 this.gameState.entities.set(
                     serializedEntity.id,
@@ -132,7 +132,7 @@ export default class AoiServerNetworkSystem extends ServerNetworkSystem {
 
     public override onEntityNoLongerEligible(
         entity: Entity,
-        components: [IsNetworked]
+        components: NetworkRow
     ) {
         this.#networkedEntities.delete(entity.id);
         const clients = this.$clientHandlers as AoiClientHandler[];
@@ -188,7 +188,7 @@ export default class AoiServerNetworkSystem extends ServerNetworkSystem {
     }
 
     protected override onLoop(
-        components: [IsNetworked][],
+        components: NetworkRow[],
         entities: Entity[],
         deltaTime: number
     ): void {
@@ -196,8 +196,11 @@ export default class AoiServerNetworkSystem extends ServerNetworkSystem {
 
         const enteredByClient = this.updateAreasOfInterest(entities);
 
-        entities.forEach((entity) => {
-            const serializedEntity = this.serializeEntity(entity);
+        entities.forEach((entity, index) => {
+            const serializedEntity = this.serializeEntity(
+                entity,
+                components[index]
+            );
 
             if (serializedEntity) {
                 this.$clientHandlers.forEach((clientHandler) => {

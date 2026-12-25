@@ -3,11 +3,10 @@ import { WebSocket, WebSocketServer } from "ws";
 import { EcsManager, Entity } from "../../core";
 import ClientHandler from "./ClientHandler";
 import NetworkSnapshot from "../NetworkSnapshot";
-import type { ComponentClass } from "../../core";
+import type { Component, ComponentClass } from "../../core";
 import NetworkComponent, {
     SerializedNetworkComponent,
 } from "../network.component";
-import IsNetworked from "../is-networked.component";
 import SerializedNetworkEntity from "../SerializedNetworkEntity";
 import IsPrefab from "../../utils/prefabs/IsPrefab";
 import type Command from "../commands/Command";
@@ -15,7 +14,7 @@ import type { SerializedCommand } from "../commands";
 import CommandHandler, { CommandContext } from "../commands/CommandHandler";
 import CommandRegistry from "../commands/CommandRegistry";
 import SetupCommand from "../commands/SetupCommand";
-import NetworkSystem from "../network.system";
+import NetworkSystem, { type NetworkRow } from "../network.system";
 
 const payloadSource = Symbol("server payload source");
 
@@ -148,9 +147,9 @@ export default class ServerNetworkSystem extends NetworkSystem {
         this.#webSocketServer?.close();
     }
 
-    public onEntityEligible(entity: Entity, components: [IsNetworked]) {}
+    public onEntityEligible(entity: Entity, components: NetworkRow) {}
 
-    public onEntityNoLongerEligible(entity: Entity, components: [IsNetworked]) {
+    public onEntityNoLongerEligible(entity: Entity, components: NetworkRow) {
         const networkEntity = this.#gameState.entities.get(entity.id);
 
         if (networkEntity) {
@@ -163,9 +162,10 @@ export default class ServerNetworkSystem extends NetworkSystem {
 
     /** Build a complete private snapshot without advancing the shared delta cache. */
     public serializeFullEntity(
-        entity: Entity
+        entity: Entity,
+        components: readonly (Component | undefined)[]
     ): SerializedNetworkEntity | undefined {
-        return this.#serializeEntity(entity, true);
+        return this.#serializeEntity(entity, true, components);
     }
 
     public processClientSnapshots(): void {
@@ -278,9 +278,10 @@ export default class ServerNetworkSystem extends NetworkSystem {
     }
 
     protected serializeEntity(
-        entity: Entity
+        entity: Entity,
+        components: readonly (Component | undefined)[]
     ): SerializedNetworkEntity | undefined {
-        return this.#serializeEntity(entity, false);
+        return this.#serializeEntity(entity, false, components);
     }
 
     protected serializeComponent(
@@ -318,7 +319,7 @@ export default class ServerNetworkSystem extends NetworkSystem {
     }
 
     protected onLoop(
-        components: [IsNetworked][],
+        components: NetworkRow[],
         entities: Entity[],
         deltaTime: number
     ): void {
@@ -334,8 +335,11 @@ export default class ServerNetworkSystem extends NetworkSystem {
             }
         });
 
-        entities.forEach((entity) => {
-            const serializedEntity = this.serializeEntity(entity);
+        entities.forEach((entity, index) => {
+            const serializedEntity = this.serializeEntity(
+                entity,
+                components[index]
+            );
 
             if (serializedEntity) {
                 this.$clientHandlers.forEach((clientHandler) => {
@@ -369,7 +373,8 @@ export default class ServerNetworkSystem extends NetworkSystem {
 
     #serializeEntity(
         entity: Entity,
-        full: boolean
+        full: boolean,
+        components: readonly (Component | undefined)[]
     ): SerializedNetworkEntity | undefined {
         const serializedEntity = new SerializedNetworkEntity(
             entity.id,
@@ -381,20 +386,8 @@ export default class ServerNetworkSystem extends NetworkSystem {
             entity.parent?.id
         );
 
-        const networkComponents = entity
-            .getComponents(this.$allowedNetworkComponents)
-            .filter(
-                (component): component is NetworkComponent<any> =>
-                    component instanceof NetworkComponent
-            );
-
-        if (networkComponents.length === 0) {
-            return undefined;
-        }
-
-        // Loop through all the network components and check if they should be updated.
-        // If they should be updated, serialize them and add them to the serialized entity.
-        networkComponents.forEach((serializableComponent) => {
+        components.forEach((serializableComponent) => {
+            if (!(serializableComponent instanceof NetworkComponent)) return;
             const payload = full
                 ? this.#captureComponent(serializableComponent, true).payload
                 : this.serializeComponent(serializableComponent);

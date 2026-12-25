@@ -158,7 +158,7 @@ describe("client snapshot revisions", () => {
             setup.revision = 1;
             setup.commands.push(new SetupCommand("client").serialize());
             webSocket.receive(setup);
-            system.loop([[isNetworked]], [entity]);
+            system.loop([[isNetworked, networkTransform]], [entity]);
             webSocket.sent.length = 0;
 
             networkTransform.serialize();
@@ -178,7 +178,7 @@ describe("client snapshot revisions", () => {
 
             for (let x = 1; x <= 3; x++) {
                 transform.setWorldPosition([x, 0, 0]);
-                system.loop([[isNetworked]], [entity]);
+                system.loop([[isNetworked, networkTransform]], [entity]);
                 expect(webSocket.sent).to.have.length(x);
                 const sent = JSON.parse(webSocket.sent[x - 1]);
                 expect(sent.revision).to.equal(x);
@@ -215,7 +215,7 @@ describe("client snapshot revisions", () => {
             setup.revision = 1;
             setup.commands.push(new SetupCommand("client").serialize());
             webSocket.receive(setup);
-            system.loop([[isNetworked]], [entity]);
+            system.loop([[isNetworked, networkTransform]], [entity]);
             webSocket.sent.length = 0;
 
             networkTransform.deserialize({
@@ -231,11 +231,11 @@ describe("client snapshot revisions", () => {
 
             const transform = entity.getComponent(Transform)!;
             transform.setWorldPosition([1, 0, 0]);
-            system.loop([[isNetworked]], [entity]);
+            system.loop([[isNetworked, networkTransform]], [entity]);
             expect(JSON.parse(webSocket.sent.at(-1)!).revision).to.equal(1);
 
             transform.setWorldPosition([2, 0, 0]);
-            system.loop([[isNetworked]], [entity]);
+            system.loop([[isNetworked, networkTransform]], [entity]);
             expect(JSON.parse(webSocket.sent.at(-1)!).revision).to.equal(2);
 
             // This movement is below the network dirty threshold and has not
@@ -269,7 +269,7 @@ describe("client snapshot revisions", () => {
             );
 
             webSocket.receive(authoritative);
-            system.loop([[isNetworked]], [entity]);
+            system.loop([[isNetworked, networkTransform]], [entity]);
 
             expect(transform.getWorldPosition()[0]).to.be.closeTo(
                 1.55,

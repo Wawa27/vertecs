@@ -27,11 +27,30 @@ class AudienceServer extends ServerNetworkSystem {
     }
 
     public replicate(entity: Entity) {
-        this.onLoop([], [entity], 16);
+        this.onLoop(
+            [
+                [
+                    entity.getComponent(IsNetworked)!,
+                    entity.getComponent(NetworkTransform),
+                ],
+            ],
+            [entity],
+            16
+        );
+    }
+
+    public full(entity: Entity) {
+        return this.serializeFullEntity(
+            entity,
+            entity.getComponents(this.allowedNetworkComponents)
+        );
     }
 
     public delta(entity: Entity) {
-        return this.serializeEntity(entity)!;
+        return this.serializeEntity(
+            entity,
+            entity.getComponents(this.allowedNetworkComponents)
+        )!;
     }
 
     public connect(groups: string[] = []) {
@@ -118,10 +137,7 @@ describe("network audiences", () => {
             [...observer.frames, ...member.frames].join(""),
             group
         );
-        assert.notInclude(
-            JSON.stringify(server.serializeFullEntity(source)),
-            group
-        );
+        assert.notInclude(JSON.stringify(server.full(source)), group);
     });
 
     it("isolates pending merges and checks current policy again before sending", () => {
@@ -155,7 +171,7 @@ describe("network audiences", () => {
         const server = new AudienceServer();
         const { source, movement } = createSource();
         movement.audience = { group };
-        const full = server.serializeFullEntity(source)!;
+        const full = server.full(source)!;
         const observer = server.connect();
         const member = server.connect([group]);
         observer.client.sendEntity(copySnapshot(full));
@@ -177,10 +193,10 @@ describe("network audiences", () => {
         const secondServer = new AudienceServer();
         const { source, movement, transform } = createSource();
         movement.audience = { group };
-        const first = firstServer.serializeFullEntity(source)!;
+        const first = firstServer.full(source)!;
 
         transform.setPosition([3, 0, 0]);
-        secondServer.serializeFullEntity(source);
+        secondServer.full(source);
         const firstMember = firstServer.connect([group]);
         firstMember.client.sendEntity(copySnapshot(first));
         firstMember.client.updateClient();
@@ -191,7 +207,7 @@ describe("network audiences", () => {
         );
 
         transform.setPosition([0, 0, 0]);
-        secondServer.serializeFullEntity(source);
+        secondServer.full(source);
         const secondMember = secondServer.connect([group]);
         secondMember.client.sendEntity(copySnapshot(first));
         secondMember.client.updateClient();
@@ -206,7 +222,7 @@ describe("network audiences", () => {
         const source = new Entity({
             components: [new Transform(), new IsNetworked(), movement],
         });
-        const full = server.serializeFullEntity(source)!;
+        const full = server.full(source)!;
         assert.isTrue(full.components.has(DerivedTransform.name));
 
         const roundTrip = JSON.parse(JSON.stringify(full));
@@ -280,7 +296,7 @@ describe("network audiences", () => {
         const server = new AudienceServer();
         const { source, movement } = createSource();
         movement.audience = { group };
-        const snapshot = copySnapshot(server.serializeFullEntity(source)!);
+        const snapshot = copySnapshot(server.full(source)!);
         const payload = snapshot.components.get(NetworkTransform.name)!;
         snapshot.components.delete(NetworkTransform.name);
         snapshot.components.set("PublicAlias", payload);
@@ -297,7 +313,7 @@ describe("network audiences", () => {
         const { source, movement, transform } = createSource();
         const observer = server.connect([group]);
         movement.audience = { group };
-        const old = copySnapshot(server.serializeFullEntity(source)!);
+        const old = copySnapshot(server.full(source)!);
         transform.setPosition([12, 0, 0]);
         movement.audience = "public";
         const latest = server.delta(source);
@@ -320,11 +336,11 @@ describe("network audiences", () => {
         const { source, movement } = createSource();
         movement.audience = { group };
         server.replicate(source);
-        const old = server.serializeFullEntity(source)!;
+        const old = server.full(source)!;
         const observer = server.connect();
         movement.ownerId = "new-owner";
         movement.audience = "public";
-        const currentFull = server.serializeFullEntity(source)!;
+        const currentFull = server.full(source)!;
         const currentDelta = server.delta(source);
         observer.client.sendEntity(currentFull);
         observer.client.sendEntity(currentDelta);
@@ -340,7 +356,7 @@ describe("network audiences", () => {
         );
 
         const joiner = server.connect();
-        server.serializeFullEntity(source);
+        server.full(source);
         joiner.client.sendEntity(currentFull);
         joiner.client.updateClient();
         assert.equal(
@@ -362,7 +378,7 @@ describe("network audiences", () => {
         }
         const server = new AudienceServer();
         const source = new Entity({ components: [new SharedTransform()] });
-        const snapshot = server.serializeFullEntity(source)!;
+        const snapshot = server.full(source)!;
         const copy = copySnapshot(snapshot);
         const payload = copy.components.get(SharedTransform.name)!;
         Reflect.set(payload.data.position, 0, 99);
@@ -382,7 +398,7 @@ describe("network audiences", () => {
         const server = new AudienceServer();
         const { source } = createSource();
         const observer = server.connect();
-        const full = server.serializeFullEntity(source)!;
+        const full = server.full(source)!;
         observer.client.sendEntity(full);
         full.isDestroyed = true;
         observer.client.sendEntity(full);

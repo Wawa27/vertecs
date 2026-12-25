@@ -76,7 +76,7 @@ function createHandler() {
     const createSnapshot = (value: number) => {
         component.value = value;
         component.updateTimestamp = value;
-        return server.serializeFullEntity(entity)!;
+        return server.serializeFullEntity(entity, [component])!;
     };
     return { handler, webSocket, createSnapshot };
 }

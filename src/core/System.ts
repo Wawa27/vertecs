@@ -7,6 +7,10 @@ type SystemConstructor<T extends Component[]> = new (
     ...args: any[]
 ) => System<T>;
 
+type ComponentFilter<T extends (Component | undefined)[]> = ComponentClass<
+    NonNullable<T[number]>
+>[];
+
 export const DEFAULT_SERVER_TPS = 60;
 const EPSILON_MS = 1e-6;
 
@@ -24,12 +28,15 @@ export function tickAnchor(
 /**
  * A system loops over all entities and uses the components of the entities to perform logic.
  */
-export default abstract class System<T extends Component[] = []> {
+export default abstract class System<T extends (Component | undefined)[] = []> {
     protected ecsManager?: EcsManager;
 
     #hasStarted: boolean;
 
-    public readonly filter: ComponentClass<T[number]>[];
+    public readonly filter: ComponentFilter<T>;
+
+    /** Optional slots follow required slots in declaration order. */
+    public readonly optionalFilter: ComponentFilter<T>;
 
     #lastUpdateTime: number;
 
@@ -54,11 +61,19 @@ export default abstract class System<T extends Component[] = []> {
      * Create a new system with the given component group filter and the given tps
      */
     protected constructor(
-        filter: ComponentClass<T[number]>[],
+        filter:
+            | ComponentFilter<T>
+            | {
+                  required: ComponentFilter<T>;
+                  optional: ComponentFilter<T>;
+              },
         tps?: number,
         dependencies?: SystemConstructor<Component[]>[]
     ) {
-        this.filter = filter;
+        // A legacy filter doubles as the group's lookup key. Optional queries
+        // need separate groups even when they share a required array.
+        this.filter = Array.isArray(filter) ? filter : [...filter.required];
+        this.optionalFilter = Array.isArray(filter) ? [] : [...filter.optional];
         this.#lastUpdateTime = -1;
         this.#tps =
             tps ??
