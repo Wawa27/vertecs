@@ -1,6 +1,6 @@
 import { expect } from "chai";
 import type { WebSocket } from "ws";
-import { Component, EcsManager } from "../../src/core";
+import { Component, EcsManager, Entity } from "../../src/core";
 import SerializedNetworkEntity from "../../src/network/SerializedNetworkEntity";
 import NetworkSnapshot, {
     CLIENT_READY,
@@ -60,36 +60,25 @@ class RevisionNetworkComponent extends NetworkComponent<{ value: number }> {
     }
 }
 
-function createHandler(): {
-    handler: ClientHandler;
-    webSocket: FakeWebSocket;
-} {
+function createHandler() {
     const webSocket = new FakeWebSocket();
-    const server = new ServerNetworkSystem([], ClientHandler);
+    const server = new ServerNetworkSystem(
+        [RevisionNetworkComponent],
+        ClientHandler
+    );
     const handler = new ClientHandler(
         new EcsManager(),
         webSocket as unknown as WebSocket,
         server
     );
-    return { handler, webSocket };
-}
-
-function createEntity(value: number): SerializedNetworkEntity {
-    return new SerializedNetworkEntity(
-        "entity",
-        new Map([
-            [
-                "TestComponent",
-                {
-                    className: "TestComponent",
-                    data: { value },
-                    updateTimestamp: value,
-                },
-            ],
-        ]),
-        false,
-        []
-    );
+    const component = new RevisionNetworkComponent();
+    const entity = new Entity({ id: "entity", components: [component] });
+    const createSnapshot = (value: number) => {
+        component.value = value;
+        component.updateTimestamp = value;
+        return server.serializeFullEntity(entity)!;
+    };
+    return { handler, webSocket, createSnapshot };
 }
 
 describe("WebSocket delivery", () => {
@@ -120,18 +109,20 @@ describe("WebSocket delivery", () => {
     });
 
     it("sends a live replica when a player rejoins within the removal tick", () => {
-        const { handler, webSocket } = createHandler();
-        const removed = createEntity(1);
+        const { handler, webSocket, createSnapshot } = createHandler();
+        const removed = createSnapshot(1);
         removed.isDestroyed = true;
         handler.sendEntity(removed);
-        handler.sendEntity(createEntity(2));
+        handler.sendEntity(createSnapshot(2));
         handler.updateClient();
         const entity = JSON.parse(
             webSocket.sent[0],
             NetworkSnapshot.reviver
         ).entities.get("entity");
         expect(entity.isDestroyed).to.equal(false);
-        expect(entity.components.get("TestComponent").data.value).to.equal(2);
+        expect(
+            entity.components.get(RevisionNetworkComponent.name).data.value
+        ).to.equal(2);
     });
 
     it("acknowledges each processed client revision and ignores duplicates", () => {
@@ -193,8 +184,8 @@ describe("WebSocket delivery", () => {
         Date.now = () => now;
 
         try {
-            const { handler, webSocket } = createHandler();
-            handler.sendEntity(createEntity(20));
+            const { handler, webSocket, createSnapshot } = createHandler();
+            handler.sendEntity(createSnapshot(20));
 
             now = 200;
             handler.updateClient();
@@ -206,11 +197,11 @@ describe("WebSocket delivery", () => {
     });
 
     it("sends each revision once without client acknowledgements", () => {
-        const { handler, webSocket } = createHandler();
-        handler.sendEntity(createEntity(20));
+        const { handler, webSocket, createSnapshot } = createHandler();
+        handler.sendEntity(createSnapshot(20));
         handler.updateClient();
         handler.updateClient();
-        handler.sendEntity(createEntity(21));
+        handler.sendEntity(createSnapshot(21));
         handler.updateClient();
         handler.updateClient();
 

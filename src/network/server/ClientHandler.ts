@@ -24,6 +24,8 @@ export default class ClientHandler {
 
     #stagingSnapshot: NetworkSnapshot;
 
+    #networkGroups?: ReadonlySet<string>;
+
     #nextServerRevision: number;
 
     #clientReady = false;
@@ -79,34 +81,61 @@ export default class ClientHandler {
         this.$clientEntity.destroy();
     }
 
-    public sendEntity(serializedNetworkEntity: SerializedNetworkEntity): void {
-        const pendingEntity = this.#stagingSnapshot.entities.get(
-            serializedNetworkEntity.id
-        );
+    public sendEntity(snapshot: SerializedNetworkEntity): void {
+        this.#networkGroups ??= new Set();
+        const groups = this.#networkGroups;
+        const pending = this.#stagingSnapshot.entities.get(snapshot.id);
+        const merge = pending && !pending.isDestroyed && !snapshot.isDestroyed;
+        const components = merge ? pending.components : new Map();
 
-        if (
-            !pendingEntity ||
-            pendingEntity.isDestroyed ||
-            serializedNetworkEntity.isDestroyed
-        ) {
-            this.#stagingSnapshot.entities.set(
-                serializedNetworkEntity.id,
-                serializedNetworkEntity
-            );
-            return;
+        if (!snapshot.isDestroyed) {
+            snapshot.components.forEach((payload, name) => {
+                const current = this.#serverNetworkSystem.getSendableComponent(
+                    snapshot.id,
+                    name,
+                    payload,
+                    groups
+                );
+                if (current) components.set(name, current);
+            });
+            if (merge || !components.size) return;
         }
 
-        serializedNetworkEntity.components.forEach(
-            (serializedNetworkComponent, className) => {
-                pendingEntity.components.set(
-                    className,
-                    serializedNetworkComponent
-                );
-            }
+        // Each connection owns its staging map. Tombstones carry no payload.
+        this.#stagingSnapshot.entities.set(
+            snapshot.id,
+            new SerializedNetworkEntity(
+                snapshot.id,
+                components,
+                snapshot.isDestroyed,
+                snapshot.tags,
+                snapshot.prefabName,
+                snapshot.name,
+                snapshot.parentId
+            )
         );
     }
 
     public updateClient(): void {
+        this.#networkGroups ??= new Set();
+        const groups = this.#networkGroups;
+        // Audience changes after staging also apply to this frame.
+        this.#stagingSnapshot.entities.forEach((entity, id) => {
+            if (entity.isDestroyed) return;
+            entity.components.forEach((payload, name) => {
+                if (
+                    !this.#serverNetworkSystem.getSendableComponent(
+                        id,
+                        name,
+                        payload,
+                        groups
+                    )
+                )
+                    entity.components.delete(name);
+            });
+            if (!entity.components.size)
+                this.#stagingSnapshot.entities.delete(id);
+        });
         if (
             this.#forceUpdate ||
             this.#stagingSnapshot.commands.length > 0 ||
@@ -157,6 +186,17 @@ export default class ClientHandler {
 
     public sendCommand(command: Command): void {
         this.#stagingSnapshot.commands.push(command.serialize());
+    }
+
+    /** Set the connection's trusted membership once, before staging snapshots. */
+    protected setNetworkGroups(groups: Iterable<string>): void {
+        if (
+            this.#networkGroups ||
+            this.#stagingSnapshot.entities.size ||
+            this.#nextServerRevision !== 1
+        )
+            throw new Error("Network groups must be set before replication");
+        this.#networkGroups = new Set(groups);
     }
 
     /** Called once when the client reports applying the initial snapshot. */

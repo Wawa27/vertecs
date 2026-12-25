@@ -11,6 +11,30 @@ Vertecs (Word contraction of Vertex and ECS)  is a robust TypeScript library des
 - System Dependencies: Define dependencies between systems for ordered updates.
 - Networking: Built-in networking system using Websockets for real-time synchronization.
 
+## Server replication audiences
+
+A network component has a public audience by default. To limit its payload
+to connections in a named group, assign `component.audience = { group: name }`
+on the server. A server handler subclass calls `setNetworkGroups(names)` once
+before initial replication (before `super.onConnect()` if it stages a snapshot).
+Connections default to no group memberships. Reconnects establish membership
+again from trusted server identity.
+
+Audience applies within existing entity relevance, independently of
+`ownerId`, `scope`, and client write permissions. Group names are server-only.
+Changing a component's audience republishes its current value on the next
+network tick, even when the value is unchanged. Revocation filters future
+sends, including queued components. Clients can retain values already
+delivered.
+
+Send component payloads serialized by the same server instance that owns the
+connection. Shallow copies retain server-only provenance and use the live
+component's audience at staging and send time. Each server sends only its
+latest captured value and metadata for a component. Captured JSON data is
+detached from ECS state and immutable. Superseded captures, JSON copies,
+and payloads assembled without server provenance are dropped. Use a server-serialized
+component for public state too. Destruction markers carry no component payload.
+
 ## 📦 Installation
 
 `npm install vertecs`

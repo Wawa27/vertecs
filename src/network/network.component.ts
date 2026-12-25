@@ -2,6 +2,9 @@ import type { SerializedComponent } from "../io";
 import { SerializableComponent } from "../io";
 import { NetworkScope } from "./is-networked.component";
 
+/** Server-side recipients for a component, within the entity's relevance. */
+export type NetworkAudience = "public" | { readonly group: string };
+
 export type SerializedNetworkComponent<T> = SerializedComponent<T> & {
     updateTimestamp: number;
     ownerId?: string;
@@ -27,6 +30,9 @@ export default abstract class NetworkComponent<
     #ownerId: string;
 
     #scope: NetworkScope;
+
+    /** Server-only visibility. Serialized ownership and scope are independent. */
+    #audience: NetworkAudience = "public";
 
     #networkUpdateRevision: number;
 
@@ -105,6 +111,14 @@ export default abstract class NetworkComponent<
     /** Reapply one predicted client change after an authoritative update. */
     protected replay(_previousData: T, data: T): void {
         this.read(data);
+    }
+
+    public get audience(): NetworkAudience {
+        return this.#audience;
+    }
+
+    public set audience(value: NetworkAudience) {
+        this.#audience = value;
     }
 
     public get scope(): NetworkScope {
