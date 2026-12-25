@@ -13,7 +13,7 @@ import type { SerializedCommand } from "../commands";
 import CommandHandler, { CommandContext } from "../commands/CommandHandler";
 import CommandRegistry from "../commands/CommandRegistry";
 import SetupCommand from "../commands/SetupCommand";
-import NetworkSystem from "../network.system";
+import NetworkSystem, { type NetworkRow } from "../network.system";
 import NetworkComponent, {
     PendingNetworkComponentUpdate,
     SerializedNetworkComponent,
@@ -242,9 +242,10 @@ export default abstract class ClientNetworkSystem extends NetworkSystem {
      * @param entity
      */
     public serializeEntity(
-        entity: Entity
+        entity: Entity,
+        row: NetworkRow
     ): SerializedNetworkEntity | undefined {
-        const isNetworked = entity.getComponent(IsNetworked);
+        const isNetworked = row[0];
 
         if (!isNetworked || isNetworked.ownerId !== this.#networkId) {
             return undefined;
@@ -260,17 +261,8 @@ export default abstract class ClientNetworkSystem extends NetworkSystem {
             entity.parent?.id
         );
 
-        const networkComponents: NetworkComponent<any>[] = entity
-            .getComponents(this.$allowedNetworkComponents)
-            .filter((component) => component) as NetworkComponent<any>[];
-
-        if (networkComponents.length === 0) {
-            return undefined;
-        }
-
-        // Loop through all the network components and check if they should be updated.
-        // If they should be updated, serialize them and add them to the serialized entity.
-        networkComponents.forEach((serializableComponent) => {
+        row.forEach((serializableComponent) => {
+            if (!(serializableComponent instanceof NetworkComponent)) return;
             if (
                 serializableComponent.lastData &&
                 serializableComponent.isDirty(serializableComponent.lastData) &&
@@ -320,7 +312,7 @@ export default abstract class ClientNetworkSystem extends NetworkSystem {
     }
 
     protected onLoop(
-        components: [IsNetworked][],
+        components: NetworkRow[],
         entities: Entity[],
         deltaTime: number
     ): void {
@@ -332,8 +324,11 @@ export default abstract class ClientNetworkSystem extends NetworkSystem {
         const pendingUpdates: PendingClientComponentUpdate[] = [];
         this.#pendingUpdatesBeingSerialized = pendingUpdates;
 
-        entities.forEach((entity) => {
-            const networkEntity = this.serializeEntity(entity);
+        entities.forEach((entity, index) => {
+            const networkEntity = this.serializeEntity(
+                entity,
+                components[index]
+            );
             if (networkEntity) {
                 deltaSnapshot.entities.set(networkEntity.id, networkEntity);
             }

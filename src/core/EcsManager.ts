@@ -7,7 +7,9 @@ import DependencyGraph from "./DependencyGraph";
 
 type EcsGroup = {
     entities: Entity[];
-    components: Component[][];
+    components: (Component | undefined)[][];
+    /** Required slots followed by optional slots, in onLoop order. */
+    filter: ComponentClass[];
     systems: System<any>[];
 };
 
@@ -87,6 +89,7 @@ export default class EcsManager {
             ecsGroup = {
                 entities: [],
                 components: [],
+                filter: [...system.filter, ...system.optionalFilter],
                 systems: [system],
             };
             this.ecsGroups.set(system.filter, ecsGroup);
@@ -97,10 +100,10 @@ export default class EcsManager {
                 ecsGroup &&
                 this.isEntityEligibleToGroup(system.filter, entity)
             ) {
-                const components = entity.getComponents(system.filter);
-                system.onEntityEligible(entity, components);
+                const components = entity.getComponents(ecsGroup.filter);
                 ecsGroup.entities.push(entity);
                 ecsGroup.components.push(components);
+                system.onEntityEligible(entity, components);
             }
         });
 
@@ -215,11 +218,11 @@ export default class EcsManager {
                 !ecsGroup.entities.includes(newEntity)
             ) {
                 ecsGroup.entities.push(newEntity);
-                const components = newEntity.getComponents(filter);
+                const components = newEntity.getComponents(ecsGroup.filter);
+                ecsGroup.components.push(components);
                 ecsGroup.systems.forEach((system) =>
                     system.onEntityEligible(newEntity, components)
                 );
-                ecsGroup.components.push(components);
             }
         });
 
@@ -309,18 +312,20 @@ export default class EcsManager {
         entity: Entity,
         component: Component
     ): void {
-        Array.from(this.ecsGroups.keys()).forEach((group) => {
-            if (this.isEntityEligibleToGroup(group, entity)) {
-                const ecsGroup = this.ecsGroups.get(group);
-                if (ecsGroup && !ecsGroup.entities.includes(entity)) {
-                    const components = entity.getComponents(group);
-                    ecsGroup.entities.push(entity);
-                    ecsGroup.systems.forEach((system) =>
-                        system.onEntityEligible(entity, components)
-                    );
-                    ecsGroup.components.push(components);
-                }
+        this.ecsGroups.forEach((group, required) => {
+            if (!group.filter.some((type) => component instanceof type)) return;
+            if (!this.isEntityEligibleToGroup(required, entity)) return;
+            const index = group.entities.indexOf(entity);
+            const row = entity.getComponents(group.filter);
+            if (index >= 0) {
+                group.components[index] = row;
+                return;
             }
+            group.entities.push(entity);
+            group.components.push(row);
+            group.systems.forEach((system) =>
+                system.onEntityEligible(entity, row)
+            );
         });
     }
 
@@ -344,21 +349,20 @@ export default class EcsManager {
         entity: Entity,
         component: Component
     ): void {
-        Array.from(this.ecsGroups.entries()).forEach(([filter, ecsGroup]) => {
-            if (
-                !this.isEntityEligibleToGroup(filter, entity) &&
-                ecsGroup.entities?.includes(entity)
-            ) {
-                const entityToDeleteIndex = ecsGroup.entities.indexOf(entity);
-                const components = ecsGroup.components[entityToDeleteIndex];
-
-                ecsGroup.systems.forEach((system) =>
-                    system.onEntityNoLongerEligible(entity, components)
-                );
-
-                ecsGroup.entities.splice(entityToDeleteIndex, 1);
-                ecsGroup.components.splice(entityToDeleteIndex, 1);
+        this.ecsGroups.forEach((group, required) => {
+            if (!group.filter.some((type) => component instanceof type)) return;
+            const index = group.entities.indexOf(entity);
+            if (index < 0) return;
+            if (this.isEntityEligibleToGroup(required, entity)) {
+                group.components[index] = entity.getComponents(group.filter);
+                return;
             }
+            const row = group.components[index];
+            group.systems.forEach((system) =>
+                system.onEntityNoLongerEligible(entity, row)
+            );
+            group.entities.splice(index, 1);
+            group.components.splice(index, 1);
         });
     }
 

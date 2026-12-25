@@ -14,7 +14,10 @@ class TestServerNetworkSystem extends ServerNetworkSystem {
     }
 
     public snapshot(entity: Entity) {
-        return this.serializeEntity(entity);
+        return this.serializeEntity(
+            entity,
+            entity.getComponents(this.allowedNetworkComponents)
+        );
     }
 }
 
@@ -24,7 +27,10 @@ class MixedComponentServerNetworkSystem extends ServerNetworkSystem {
     }
 
     public snapshot(entity: Entity) {
-        return this.serializeEntity(entity);
+        return this.serializeEntity(
+            entity,
+            entity.getComponents(this.allowedNetworkComponents)
+        );
     }
 }
 
@@ -38,7 +44,10 @@ describe("independent server snapshots", () => {
         server.snapshot(entity);
         const full = () =>
             server
-                .serializeFullEntity(entity)
+                .serializeFullEntity(
+                    entity,
+                    entity.getComponents(server.allowedNetworkComponents)
+                )
                 ?.components.get("NetworkTransform");
         assert.equal(full()?.ownerId, "player");
         assert.isUndefined(server.snapshot(entity));
