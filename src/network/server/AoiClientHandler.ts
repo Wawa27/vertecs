@@ -65,6 +65,20 @@ export default class AoiClientHandler extends ClientHandler {
         return entered;
     }
 
+    /** Apply one visibility change and report whether a full snapshot is needed. */
+    public updateEntityRelevance(id: string, visible: boolean): boolean {
+        if (!visible) {
+            if (this.#relevantEntityIds.delete(id))
+                this.sendEntity(
+                    new SerializedNetworkEntity(id, new Map(), true, [])
+                );
+            return false;
+        }
+        if (this.#relevantEntityIds.has(id)) return false;
+        this.#relevantEntityIds.add(id);
+        return true;
+    }
+
     public get relevantEntityIds(): Set<string> {
         return this.#relevantEntityIds;
     }

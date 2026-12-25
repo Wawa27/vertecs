@@ -17,6 +17,8 @@ import CommandRegistry from "./commands/CommandRegistry";
 import SetupCommand from "./commands/SetupCommand";
 import type { SerializedCommand, CommandContext } from "./commands";
 
+export { default as AoiSystem } from "./server/aoi.system";
+
 export { CLIENT_READY } from "./NetworkSnapshot";
 export type { NetworkScope, SerializedCommand, CommandContext };
 export type {
