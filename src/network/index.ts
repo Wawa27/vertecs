@@ -19,7 +19,10 @@ import type { SerializedCommand, CommandContext } from "./commands";
 
 export { CLIENT_READY } from "./NetworkSnapshot";
 export type { NetworkScope, SerializedCommand, CommandContext };
-export type { SerializedNetworkComponent } from "./network.component";
+export type {
+    NetworkAudience,
+    SerializedNetworkComponent,
+} from "./network.component";
 export type { PendingNetworkComponentUpdate } from "./network.component";
 export type { TransformData } from "./components/network-transform.component";
 export {

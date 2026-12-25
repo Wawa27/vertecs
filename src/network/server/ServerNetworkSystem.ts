@@ -17,11 +17,27 @@ import CommandRegistry from "../commands/CommandRegistry";
 import SetupCommand from "../commands/SetupCommand";
 import NetworkSystem from "../network.system";
 
-type NetworkComponentSnapshot = Required<
-    Pick<SerializedNetworkComponent<any>, "data" | "ownerId" | "scope">
-> & {
+const payloadSource = Symbol("server payload source");
+
+type ServerPayload = SerializedNetworkComponent<any> & {
+    [payloadSource]?: Readonly<{ component: NetworkComponent<any> }>;
+};
+
+type ComponentCapture = {
+    entity: Entity;
+    payload: ServerPayload;
+    dataJson: string | undefined;
+    audienceGroup: string | undefined;
     networkUpdateRevision: number;
 };
+
+function freezeData(data: unknown): unknown {
+    if (data !== null && typeof data === "object") {
+        Object.values(data).forEach(freezeData);
+        Object.freeze(data);
+    }
+    return data;
+}
 
 type ClientHandlerConstructor = new (
     ecsManager: EcsManager,
@@ -43,10 +59,12 @@ export default class ServerNetworkSystem extends NetworkSystem {
 
     readonly #commandRegistry: CommandRegistry;
 
-    readonly #componentSnapshots: WeakMap<
+    readonly #captures = new WeakMap<NetworkComponent<any>, ComponentCapture>();
+
+    readonly #published = new WeakMap<
         NetworkComponent<any>,
-        NetworkComponentSnapshot
-    >;
+        ComponentCapture
+    >();
 
     readonly #port: number;
 
@@ -63,7 +81,6 @@ export default class ServerNetworkSystem extends NetworkSystem {
         this.$clientHandlers = [];
         this.#gameState = new NetworkSnapshot();
         this.#commandRegistry = commandRegistry ?? new CommandRegistry();
-        this.#componentSnapshots = new WeakMap();
         this.#port = port ?? 8080;
     }
 
@@ -217,6 +234,44 @@ export default class ServerNetworkSystem extends NetworkSystem {
         }
     }
 
+    public getSendableComponent(
+        entityId: string,
+        componentName: string,
+        payload: SerializedNetworkComponent<any>,
+        groups: ReadonlySet<string>
+    ): SerializedNetworkComponent<any> | undefined {
+        const source = (payload as ServerPayload)[payloadSource];
+        const capture = source && this.#captures.get(source.component);
+        if (
+            !source ||
+            !capture ||
+            source !== capture.payload[payloadSource] ||
+            !Object.is(capture.payload.data, payload.data) ||
+            componentName !== payload.className
+        )
+            return undefined;
+
+        const { entity } = capture;
+        const { component } = source;
+        const { audience } = component;
+        const group = audience === "public" ? undefined : audience.group;
+        if (
+            entity.id !== entityId ||
+            component.entity !== entity ||
+            capture.payload.className !== componentName ||
+            entity.getComponent(component.constructor as ComponentClass) !==
+                component ||
+            (capture.audienceGroup !== undefined &&
+                !groups.has(capture.audienceGroup)) ||
+            capture.payload.ownerId !== component.ownerId ||
+            capture.payload.scope !== component.scope ||
+            (group !== undefined && !groups.has(group))
+        )
+            return undefined;
+
+        return capture.payload;
+    }
+
     /** Delay handler creation until an application handshake succeeds. */
     protected admitConnection(_socket: WebSocket, accept: () => void): void {
         accept();
@@ -231,43 +286,35 @@ export default class ServerNetworkSystem extends NetworkSystem {
     protected serializeComponent(
         component: NetworkComponent<any>
     ): SerializedNetworkComponent<any> | undefined {
-        const componentSnapshot = this.#componentSnapshots.get(component);
-        const isInitialSnapshot = componentSnapshot === undefined;
-        const metadataChanged =
-            isInitialSnapshot ||
-            componentSnapshot.ownerId !== component.ownerId ||
-            componentSnapshot.scope !== component.scope;
-        const updateRequested =
-            componentSnapshot !== undefined &&
-            componentSnapshot.networkUpdateRevision !==
-                component.networkUpdateRevision;
+        const published = this.#published.get(component);
+        const { audience } = component;
+        const audienceGroup =
+            audience === "public" ? undefined : audience.group;
         const isDirty =
-            updateRequested ||
-            (componentSnapshot
-                ? component.isDirty(componentSnapshot.data)
-                : true);
-
-        if (!metadataChanged && !isDirty) {
+            !published ||
+            published.networkUpdateRevision !==
+                component.networkUpdateRevision ||
+            component.isDirty(published.payload.data);
+        if (
+            published &&
+            published === this.#captures.get(component) &&
+            published.audienceGroup === audienceGroup &&
+            published.payload.ownerId === component.ownerId &&
+            published.payload.scope === component.scope &&
+            !isDirty
+        )
             return undefined;
-        }
 
-        if (!isInitialSnapshot && isDirty) {
+        if (published && isDirty) {
             component.updateTimestamp = Math.max(
                 Date.now(),
                 (component.updateTimestamp ?? -1) + 1
             );
         }
 
-        const snapshot = component.serialize(
-            isInitialSnapshot || metadataChanged
-        );
-        this.#componentSnapshots.set(component, {
-            data: snapshot.data,
-            ownerId: component.ownerId,
-            scope: component.scope,
-            networkUpdateRevision: component.networkUpdateRevision,
-        });
-        return snapshot;
+        const capture = this.#captureComponent(component, false);
+        this.#published.set(component, capture);
+        return capture.payload;
     }
 
     protected onLoop(
@@ -348,13 +395,11 @@ export default class ServerNetworkSystem extends NetworkSystem {
         // Loop through all the network components and check if they should be updated.
         // If they should be updated, serialize them and add them to the serialized entity.
         networkComponents.forEach((serializableComponent) => {
-            const serializedData = full
-                ? serializableComponent.serialize(true)
+            const payload = full
+                ? this.#captureComponent(serializableComponent, true).payload
                 : this.serializeComponent(serializableComponent);
-            if (serializedData) {
-                const componentName = serializableComponent.constructor.name;
-                serializedEntity.components.set(componentName, serializedData);
-            }
+            if (payload)
+                serializedEntity.components.set(payload.className, payload);
         });
 
         if (serializedEntity.components.size > 0) {
@@ -362,6 +407,61 @@ export default class ServerNetworkSystem extends NetworkSystem {
         }
 
         return undefined;
+    }
+
+    #captureComponent(
+        component: NetworkComponent<any>,
+        full: boolean
+    ): ComponentCapture {
+        const entity = component.entity!;
+        const { audience, networkUpdateRevision } = component;
+        const audienceGroup =
+            audience === "public" ? undefined : audience.group;
+        const snapshot = component.serialize(true);
+        const dataJson = JSON.stringify(snapshot.data);
+        const previous = this.#captures.get(component);
+        if (
+            previous?.entity === entity &&
+            previous.dataJson === dataJson &&
+            previous.audienceGroup === audienceGroup &&
+            previous.networkUpdateRevision === networkUpdateRevision &&
+            previous.payload.ownerId === snapshot.ownerId &&
+            previous.payload.scope === snapshot.scope &&
+            (full ||
+                previous.payload.updateTimestamp === snapshot.updateTimestamp)
+        )
+            return previous;
+
+        const payload: ServerPayload = Object.freeze({
+            ...snapshot,
+            data:
+                dataJson === undefined
+                    ? undefined
+                    : freezeData(JSON.parse(dataJson)),
+            // A capture has a unique token. Spreads retain it and JSON omits it.
+            [payloadSource]: Object.freeze({ component }),
+        });
+        const capture = {
+            entity,
+            payload,
+            dataJson,
+            audienceGroup,
+            networkUpdateRevision,
+        };
+        this.#captures.set(component, capture);
+
+        // A private full read updates an existing cache entry without marking the
+        // new capture published. Existing observers still get the next delta.
+        const cached = full && this.#gameState.entities.get(entity.id);
+        if (cached && !cached.isDestroyed) {
+            const cachedPayload = cached.components.get(payload.className) as
+                | ServerPayload
+                | undefined;
+            if (cachedPayload?.[payloadSource]?.component === component)
+                cached.components.set(payload.className, payload);
+        }
+
+        return capture;
     }
 
     public get gameState(): NetworkSnapshot {
