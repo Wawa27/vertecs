@@ -1,4 +1,5 @@
 import { WebSocket } from "ws";
+import type AoiSystem from "./aoi.system";
 import { EcsManager, Entity } from "../../core";
 import type { ComponentClass } from "../../core/Component";
 import { Transform } from "../../math";
@@ -18,13 +19,13 @@ type AoiClientHandlerConstructor = new (
  * A {@link ServerNetworkSystem} variant that only sends each client the
  * entities within its area of interest instead of the whole world.
  *
- * Subclasses override {@link getRelevantEntityIdsForClient} to decide which
- * entity ids each client should receive. Entities entering a client's AOI are
- * sent in full (so the client can spawn them); entities leaving it are marked
- * destroyed.
+ * Register AoiSystem for spatial filtering. Visibility rules also apply
+ * without a radius, for example to protect private entities.
  */
 export default class AoiServerNetworkSystem extends ServerNetworkSystem {
     readonly #networkedEntities = new Map<string, Entity>();
+
+    #aoi?: AoiSystem;
 
     public constructor(
         allowedNetworkComponents: ComponentClass[],
@@ -40,6 +41,23 @@ export default class AoiServerNetworkSystem extends ServerNetworkSystem {
             tps,
             port
         );
+    }
+
+    public attachAoi(system: AoiSystem): void {
+        if (this.#aoi && this.#aoi !== system)
+            throw new Error("AOI already registered");
+        this.#aoi = system;
+    }
+
+    public detachAoi(system: AoiSystem): void {
+        if (this.#aoi === system) this.#aoi = undefined;
+    }
+
+    /** Rules are cached until components change and evaluated every tick. */
+    public visibilityRule(
+        entity: Entity
+    ): ((client: AoiClientHandler) => boolean) | undefined {
+        return undefined;
     }
 
     /**
@@ -101,7 +119,8 @@ export default class AoiServerNetworkSystem extends ServerNetworkSystem {
         // Store new networked entities immediately so their initial snapshot
         // is available to clients entering their AOI.
         if (!this.gameState.entities.has(entity.id)) {
-            const serializedEntity = this.serializeEntity(entity);
+            // A reattached entity may already have a delta cursor.
+            const serializedEntity = this.serializeFullEntity(entity);
             if (serializedEntity) {
                 this.gameState.entities.set(
                     serializedEntity.id,
@@ -116,17 +135,12 @@ export default class AoiServerNetworkSystem extends ServerNetworkSystem {
         components: [IsNetworked]
     ) {
         this.#networkedEntities.delete(entity.id);
-        const networkEntity = this.gameState.entities.get(entity.id);
-
-        if (networkEntity) {
-            networkEntity.isDestroyed = true;
-            this.$clientHandlers.forEach((clientHandler) => {
-                const aoiClientHandler = clientHandler as AoiClientHandler;
-                if (aoiClientHandler.isEntityRelevant(entity.id)) {
-                    aoiClientHandler.sendEntity(networkEntity);
-                }
-            });
-        }
+        const clients = this.$clientHandlers as AoiClientHandler[];
+        this.#aoi?.forget(entity, clients);
+        clients.forEach((client) =>
+            client.updateEntityRelevance(entity.id, false)
+        );
+        this.gameState.entities.delete(entity.id);
     }
 
     /**
@@ -137,16 +151,24 @@ export default class AoiServerNetworkSystem extends ServerNetworkSystem {
         clientHandler: AoiClientHandler,
         entities: Entity[]
     ): Set<string> {
-        return new Set(entities.map((entity) => entity.id));
+        const relevant = new Set<string>();
+        const observer = clientHandler.observerEntity;
+        if (entities.includes(observer)) relevant.add(observer.id);
+        entities.forEach((entity) => {
+            const rule = this.visibilityRule(entity);
+            if (!rule || rule(clientHandler)) relevant.add(entity.id);
+        });
+        return relevant;
     }
 
-    protected override onLoop(
-        components: [IsNetworked][],
-        entities: Entity[],
-        deltaTime: number
-    ): void {
-        this.processClientSnapshots();
-
+    protected updateAreasOfInterest(
+        entities: Entity[]
+    ): Map<AoiClientHandler, string[]> {
+        if (this.#aoi)
+            return this.#aoi.update(
+                this.$clientHandlers as AoiClientHandler[],
+                entities
+            );
         // Update each client's area of interest. Entities leaving the client's
         // relevance set are marked destroyed.
         const enteredByClient = new Map<AoiClientHandler, string[]>();
@@ -162,18 +184,17 @@ export default class AoiServerNetworkSystem extends ServerNetworkSystem {
             );
         });
 
-        // Add latest destroyed entities to the delta game state
-        this.gameState.entities.forEach((networkEntity) => {
-            if (networkEntity.isDestroyed) {
-                this.$clientHandlers.forEach((clientHandler) => {
-                    const aoiClientHandler = clientHandler as AoiClientHandler;
-                    if (aoiClientHandler.isEntityRelevant(networkEntity.id)) {
-                        aoiClientHandler.sendEntity(networkEntity);
-                    }
-                });
-                this.gameState.entities.delete(networkEntity.id);
-            }
-        });
+        return enteredByClient;
+    }
+
+    protected override onLoop(
+        components: [IsNetworked][],
+        entities: Entity[],
+        deltaTime: number
+    ): void {
+        this.processClientSnapshots();
+
+        const enteredByClient = this.updateAreasOfInterest(entities);
 
         entities.forEach((entity) => {
             const serializedEntity = this.serializeEntity(entity);
