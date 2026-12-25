@@ -1,7 +1,7 @@
 import { Quat, Vec3 } from "ts-gl-matrix";
 import { Component, Entity } from "../../core";
 import { Transform } from "../../math";
-import NetworkComponent from "../network.component";
+import NetworkComponent, { type DeepReadonly } from "../network.component";
 
 const TRANSFORM_EPSILON = 0.00001;
 
@@ -10,7 +10,7 @@ const approximatelyEqual = (a: number, b: number): boolean =>
     TRANSFORM_EPSILON * Math.max(1, Math.abs(a), Math.abs(b));
 
 const approximatelyEqualRotation = (
-    a: [number, number, number, number],
+    a: readonly [number, number, number, number],
     b: ArrayLike<number>
 ): boolean => {
     const sameSign = a.every((value, index) =>
@@ -68,7 +68,7 @@ export default class NetworkTransform extends NetworkComponent<TransformData> {
         transform.setWorldScale([...data.scale]);
     }
 
-    public isDirty(lastData: TransformData): boolean {
+    public isDirty(lastData: DeepReadonly<TransformData>): boolean {
         const transform = this.entity?.getComponent(Transform);
 
         if (!transform) {
@@ -179,5 +179,9 @@ export default class NetworkTransform extends NetworkComponent<TransformData> {
                 ? data.scale[2]
                 : currentScale[2] * (data.scale[2] / previousData.scale[2]),
         ]);
+    }
+
+    public override get revision(): number | undefined {
+        return this.entity?.getComponent(Transform)?.worldRevision;
     }
 }

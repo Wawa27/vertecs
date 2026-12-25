@@ -28,6 +28,7 @@ type ComponentCapture = {
     dataJson: string | undefined;
     audienceGroup: string | undefined;
     networkUpdateRevision: number;
+    checkedRevision?: number;
 };
 
 function freezeData(data: unknown): unknown {
@@ -288,6 +289,7 @@ export default class ServerNetworkSystem extends NetworkSystem {
         component: NetworkComponent<any>
     ): SerializedNetworkComponent<any> | undefined {
         const published = this.#published.get(component);
+        const { revision } = component;
         const { audience } = component;
         const audienceGroup =
             audience === "public" ? undefined : audience.group;
@@ -295,7 +297,9 @@ export default class ServerNetworkSystem extends NetworkSystem {
             !published ||
             published.networkUpdateRevision !==
                 component.networkUpdateRevision ||
-            component.isDirty(published.payload.data);
+            ((revision === undefined ||
+                revision !== published.checkedRevision) &&
+                component.isDirty(published.payload.data));
         if (
             published &&
             published === this.#captures.get(component) &&
@@ -303,8 +307,12 @@ export default class ServerNetworkSystem extends NetworkSystem {
             published.payload.ownerId === component.ownerId &&
             published.payload.scope === component.scope &&
             !isDirty
-        )
+        ) {
+            // A sub-threshold change advances the check, not the published baseline.
+            if (published.checkedRevision !== revision)
+                published.checkedRevision = revision;
             return undefined;
+        }
 
         if (published && isDirty) {
             component.updateTimestamp = Math.max(
@@ -314,6 +322,7 @@ export default class ServerNetworkSystem extends NetworkSystem {
         }
 
         const capture = this.#captureComponent(component, false);
+        capture.checkedRevision = revision;
         this.#published.set(component, capture);
         return capture.payload;
     }

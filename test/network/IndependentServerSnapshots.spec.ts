@@ -6,6 +6,7 @@ import {
     Transform,
 } from "../../src";
 import SerializableCounter from "../components/SerializableCounter";
+import NetworkCounter from "./components/NetworkCounter";
 import TestClientHandler from "./systems/TestClientHandler";
 
 class TestServerNetworkSystem extends ServerNetworkSystem {
@@ -35,6 +36,82 @@ class MixedComponentServerNetworkSystem extends ServerNetworkSystem {
 }
 
 describe("independent server snapshots", () => {
+    it("skips stable revisions while preserving forced sends, permissions and the fallback", () => {
+        class Counter extends NetworkCounter {
+            token: number | undefined = 0;
+
+            checks = 0;
+
+            public override isDirty() {
+                this.checks++;
+                return false;
+            }
+
+            public override get revision() {
+                return this.token;
+            }
+        }
+        class Server extends ServerNetworkSystem {
+            public delta(counter: Counter) {
+                return this.serializeComponent(counter);
+            }
+        }
+        const server = new Server([Counter], TestClientHandler);
+        const entity = new Entity({ components: [new Counter()] });
+        const counter = entity.getComponent(Counter)!;
+        const initial = server.delta(counter)!;
+        assert.notProperty(initial, "revision");
+        assert.notProperty(initial, "checkedRevision");
+        assert.isUndefined(server.delta(counter));
+        assert.equal(counter.checks, 0);
+        counter.requestNetworkUpdate();
+        assert.exists(server.delta(counter));
+        counter.audience = { group: "private" };
+        assert.exists(server.delta(counter));
+        assert.equal(counter.checks, 0);
+        counter.token = 1;
+        assert.isUndefined(server.delta(counter));
+        assert.isUndefined(server.delta(counter));
+        assert.equal(counter.checks, 1);
+        counter.token = undefined;
+        assert.isUndefined(server.delta(counter));
+        assert.isUndefined(server.delta(counter));
+        assert.equal(counter.checks, 3);
+    });
+
+    it("keeps per-server thresholds after small movements and notices parent edits", () => {
+        const game = new TestServerNetworkSystem();
+        const editor = new TestServerNetworkSystem();
+        const network = new NetworkTransform();
+        const entity = new Entity({ components: [network] });
+        const transform = entity.getComponent(Transform)!;
+        const parent = new Transform();
+        transform.parent = parent;
+        let checks = 0;
+        const compare = network.isDirty.bind(network);
+        network.isDirty = (data) => {
+            checks++;
+            return compare(data);
+        };
+        game.snapshot(entity);
+        assert.isUndefined(game.snapshot(entity));
+        assert.equal(checks, 0);
+        transform.position[0] = 0.06;
+        assert.isUndefined(game.snapshot(entity));
+        editor.snapshot(entity);
+        assert.isUndefined(game.snapshot(entity));
+        assert.equal(checks, 1);
+        transform.position[0] = 0.12;
+        assert.exists(game.snapshot(entity));
+        assert.isUndefined(editor.snapshot(entity));
+        parent.position[0] = 1;
+        assert.exists(game.snapshot(entity));
+        assert.exists(editor.snapshot(entity));
+        entity.removeComponent(Transform);
+        entity.addComponent(new Transform([3, 0, 0]));
+        assert.exists(game.snapshot(entity));
+    });
+
     it("includes full metadata without consuming pending movement deltas", () => {
         const entity = new Entity();
         const network = new NetworkTransform();

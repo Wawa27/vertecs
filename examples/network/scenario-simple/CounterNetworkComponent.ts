@@ -1,4 +1,4 @@
-import { Entity, NetworkComponent } from "../../../src";
+import { Entity, NetworkComponent, type DeepReadonly } from "../../../src";
 import CounterComponent from "./CounterComponent";
 
 type CounterData = {
@@ -20,7 +20,7 @@ export default class CounterNetworkComponent extends NetworkComponent<CounterDat
         return false;
     }
 
-    public isDirty(lastData: CounterData): boolean {
+    public isDirty(lastData: DeepReadonly<CounterData>): boolean {
         return this.#counter.value !== lastData.value;
     }
 
