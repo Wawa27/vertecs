@@ -1,13 +1,13 @@
-import { System } from "../core";
+import { type EcsManager, System } from "../core";
 import type { ComponentClass } from "../core/Component";
 import Component from "../core/Component";
 
 export default abstract class KeyboardInputSystem extends System<[Component]> {
     #pressedKeys: Set<string> = new Set();
 
-    #keyDownEvents: KeyboardEvent[];
+    readonly #events: KeyboardEvent[] = [];
 
-    #keyUpEvents: KeyboardEvent[];
+    #target?: Document;
 
     readonly #canvasId?: string;
 
@@ -17,8 +17,6 @@ export default abstract class KeyboardInputSystem extends System<[Component]> {
         tps?: number
     ) {
         super(filter, tps, []);
-        this.#keyDownEvents = [];
-        this.#keyUpEvents = [];
         this.#canvasId = canvasId;
     }
 
@@ -28,26 +26,27 @@ export default abstract class KeyboardInputSystem extends System<[Component]> {
             if (!canvas) {
                 throw new Error(`Canvas not found with id: ${this.#canvasId}`);
             }
-            document.addEventListener("keydown", (e) =>
-                this.#keyDownEvents.push(e)
-            );
-            document.addEventListener("keyup", (e) =>
-                this.#keyUpEvents.push(e)
-            );
-        } else {
-            document.addEventListener("keydown", (e) =>
-                this.#keyDownEvents.push(e)
-            );
-            document.addEventListener("keyup", (e) =>
-                this.#keyUpEvents.push(e)
-            );
         }
+        this.#target = document;
+        this.#listen();
+    }
+
+    // EcsManager initializes once on registration but can restart the same system.
+    public override async start(ecsManager: EcsManager): Promise<void> {
+        await super.start(ecsManager);
+        this.#listen();
+    }
+
+    public override async stop(): Promise<void> {
+        this.#target?.removeEventListener("keydown", this.#enqueue);
+        this.#target?.removeEventListener("keyup", this.#enqueue);
+        this.resetInput();
+        await super.stop();
     }
 
     public resetInput(): void {
         this.#pressedKeys.clear();
-        this.#keyDownEvents.length = 0;
-        this.#keyUpEvents.length = 0;
+        this.#events.length = 0;
     }
 
     abstract onKeyDown(key: string): void;
@@ -59,19 +58,25 @@ export default abstract class KeyboardInputSystem extends System<[Component]> {
     public onLoop(): void {
         this.#pressedKeys.forEach((key) => this.onKeyRepeat(key));
 
-        this.#keyDownEvents.forEach((event) => {
-            if (!this.#pressedKeys.has(event.key.toLowerCase())) {
-                this.#pressedKeys.add(event.key.toLowerCase());
-                this.onKeyDown(event.key.toLowerCase());
+        this.#events.forEach((event) => {
+            const key = event.key.toLowerCase();
+            if (event.type === "keyup") {
+                this.#pressedKeys.delete(key);
+                this.onKeyUp(key);
+            } else if (!this.#pressedKeys.has(key)) {
+                this.#pressedKeys.add(key);
+                this.onKeyDown(key);
             }
         });
+        this.#events.length = 0;
+    }
 
-        this.#keyUpEvents.forEach((event) => {
-            this.#pressedKeys.delete(event.key.toLowerCase());
-            this.onKeyUp(event.key.toLowerCase());
-        });
+    readonly #enqueue = (event: KeyboardEvent) => {
+        if (!event.repeat) this.#events.push(event);
+    };
 
-        this.#keyDownEvents = [];
-        this.#keyUpEvents = [];
+    #listen(): void {
+        this.#target?.addEventListener("keydown", this.#enqueue);
+        this.#target?.addEventListener("keyup", this.#enqueue);
     }
 }

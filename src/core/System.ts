@@ -3,9 +3,9 @@ import Component from "./Component";
 import Entity from "./Entity";
 import type EcsManager from "./EcsManager";
 
-type SystemConstructor<T extends Component[]> = new (
+type SystemConstructor = new (
     ...args: any[]
-) => System<T>;
+) => System<(Component | undefined)[]>;
 
 type ComponentFilter<T extends (Component | undefined)[]> = ComponentClass<
     NonNullable<T[number]>
@@ -44,10 +44,10 @@ export default abstract class System<T extends (Component | undefined)[] = []> {
 
     #loopTime: number;
 
-    $dependencies: SystemConstructor<Component[]>[];
+    $dependencies: SystemConstructor[];
 
     /** Run after these systems when they can run this tick, without waiting for them. */
-    $runAfter: SystemConstructor<Component[]>[] = [];
+    $runAfter: SystemConstructor[] = [];
 
     #sleepUntil = 0;
 
@@ -68,7 +68,7 @@ export default abstract class System<T extends (Component | undefined)[] = []> {
                   optional: ComponentFilter<T>;
               },
         tps?: number,
-        dependencies?: SystemConstructor<Component[]>[]
+        dependencies?: SystemConstructor[]
     ) {
         // A legacy filter doubles as the group's lookup key. Optional queries
         // need separate groups even when they share a required array.
@@ -176,11 +176,11 @@ export default abstract class System<T extends (Component | undefined)[] = []> {
         deltaTime: number
     ): void;
 
-    public get dependencies(): SystemConstructor<Component[]>[] {
+    public get dependencies(): SystemConstructor[] {
         return this.$dependencies;
     }
 
-    public get runAfter(): SystemConstructor<Component[]>[] {
+    public get runAfter(): SystemConstructor[] {
         return this.$runAfter;
     }
 

@@ -11,6 +11,9 @@ export default class ThreeCamera extends Component {
 
     readonly #orbitControls: boolean;
 
+    /** Optional world-space anchor. Apply lookAtOffset directly, independent of target rotation and lag. */
+    public worldSpaceAnchor?: Vec3;
+
     /** Zero keeps the target height exact. Positive values smooth vertical follow. */
     public verticalFollowHalfLifeMs = 0;
 

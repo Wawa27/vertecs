@@ -31,6 +31,8 @@ export type TransformData = {
 export default class NetworkTransform extends NetworkComponent<TransformData> {
     #clonedData: TransformData | null;
 
+    #receivedPosition?: Readonly<TransformData["position"]>;
+
     public constructor() {
         super();
         this.#clonedData = null;
@@ -63,6 +65,7 @@ export default class NetworkTransform extends NetworkComponent<TransformData> {
             return;
         }
 
+        this.#receivedPosition = data.position;
         transform.setWorldPosition([...data.position]);
         transform.setWorldRotation([...data.rotation]);
         transform.setWorldScale([...data.scale]);
@@ -183,5 +186,10 @@ export default class NetworkTransform extends NetworkComponent<TransformData> {
 
     public override get revision(): number | undefined {
         return this.entity?.getComponent(Transform)?.worldRevision;
+    }
+
+    /** Last position read from the wire, before replaying predicted movement. */
+    public get receivedPosition() {
+        return this.#receivedPosition;
     }
 }

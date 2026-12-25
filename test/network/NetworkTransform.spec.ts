@@ -76,6 +76,7 @@ describe("NetworkTransform", () => {
             ]
         );
 
+        expect(networkTransform.receivedPosition).to.deep.equal([0.5, 0, 0]);
         expect(
             Array.from(entity.getComponent(Transform)!.getWorldPosition())
         ).to.deep.equal([1.5, 0, 0]);

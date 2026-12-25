@@ -16,6 +16,10 @@ export default class ThreeCameraSystem extends System<
 
     #followTargetY?: number;
 
+    readonly #position = vec3.create();
+
+    readonly #anchor = vec3.create();
+
     public constructor(
         renderer: WebGLRenderer,
         tps?: number,
@@ -79,10 +83,8 @@ export default class ThreeCameraSystem extends System<
 
         if (targetTransform) {
             const [targetX, targetY, targetZ] =
+                cameraComponent.worldSpaceAnchor ??
                 targetTransform.getWorldPosition();
-            const targetWorldRotation = targetTransform.getWorldRotation();
-            const cameraWorldPosition = cameraTransform.getWorldPosition();
-
             const clampedDeltaTime = Math.min(deltaTime, 33.33);
             if (
                 this.#followTarget !== cameraComponent.lookAt ||
@@ -107,37 +109,30 @@ export default class ThreeCameraSystem extends System<
             } else {
                 this.#followTargetY = targetY;
             }
-            const followTarget = vec3.fromValues(
-                targetX,
-                this.#followTargetY,
-                targetZ
-            );
+            const followTarget = this.#anchor;
+            vec3.set(followTarget, targetX, this.#followTargetY, targetZ);
 
-            const currentOffset = vec3.sub(
-                vec3.create(),
-                cameraWorldPosition,
-                followTarget
+            const position = vec3.copy(
+                this.#position,
+                cameraComponent.lookAtOffset
             );
-
-            const targetOffset = vec3.transformQuat(
-                vec3.create(),
-                cameraComponent.lookAtOffset,
-                targetWorldRotation
-            );
-
-            const currentWorldTargetOffset = vec3.lerp(
-                vec3.create(),
-                currentOffset,
-                targetOffset,
-                1 - 0.9 ** (clampedDeltaTime * 0.06)
-            );
-
-            vec3.add(
-                currentWorldTargetOffset,
-                followTarget,
-                currentWorldTargetOffset
-            );
-            cameraTransform.setWorldPosition(currentWorldTargetOffset);
+            if (!cameraComponent.worldSpaceAnchor) {
+                vec3.transformQuat(
+                    position,
+                    position,
+                    targetTransform.getWorldRotation()
+                );
+            }
+            vec3.add(position, position, followTarget);
+            if (!cameraComponent.worldSpaceAnchor) {
+                vec3.lerp(
+                    position,
+                    cameraTransform.getWorldPosition(),
+                    position,
+                    1 - 0.9 ** (clampedDeltaTime * 0.06)
+                );
+            }
+            cameraTransform.setWorldPosition(position);
             cameraTransform.targetTo(followTarget);
         }
 

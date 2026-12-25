@@ -9,6 +9,25 @@ import {
 } from "../../src";
 
 describe("ThreeCameraSystem smooth vertical follow", () => {
+    it("follows a world anchor without inheriting rotation or lag", async () => {
+        const ecs = new EcsManager();
+        const system = new ThreeCameraSystem({} as WebGLRenderer);
+        await ecs.addSystem(system);
+        const root = new Transform();
+        const target = ecs.createEntity({ components: [root] });
+        const camera = new ThreeCamera(
+            new PerspectiveCamera(),
+            target,
+            vec3.fromValues(0, 24, 30)
+        );
+        const pose = new Transform();
+        const entity = ecs.createEntity({ components: [camera, pose] });
+        camera.worldSpaceAnchor = vec3.fromValues(3, 5, 7);
+        root.rotateY(Math.PI / 2);
+        system.loop([[camera, pose]], [entity]);
+        expect(camera.camera.position.toArray()).to.deep.equal([3, 29, 37]);
+        expect([...camera.worldSpaceAnchor]).to.deep.equal([3, 5, 7]);
+    });
     it("bounds the camera response to an abrupt target height change", async () => {
         const ecs = new EcsManager();
         const system = new ThreeCameraSystem({} as WebGLRenderer);
