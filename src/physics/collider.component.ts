@@ -1,4 +1,6 @@
-import NetworkComponent from "../network/network.component";
+import NetworkComponent, {
+    type DeepReadonly,
+} from "../network/network.component";
 
 /** Local coordinates. Box dimensions and cylinder height are full lengths. */
 export type ColliderShape = (
@@ -10,7 +12,7 @@ export type ColliderShape = (
     colliderRotation?: [number, number, number, number];
 };
 
-function equalValues(a?: number[], b?: number[]): boolean {
+function equalValues(a?: readonly number[], b?: readonly number[]): boolean {
     if (a === b) return true;
     if (!a || !b || a.length !== b.length) return false;
     for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
@@ -37,7 +39,7 @@ export default class ColliderComponent extends NetworkComponent<ColliderShape> {
         return false;
     }
 
-    public isDirty(previous: ColliderShape): boolean {
+    public isDirty(previous: DeepReadonly<ColliderShape>): boolean {
         const { shape } = this;
         return (
             shape.type !== previous.type ||

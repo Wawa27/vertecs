@@ -24,6 +24,7 @@ export { default as AoiSystem } from "./server/aoi.system";
 export { CLIENT_READY } from "./NetworkSnapshot";
 export type { NetworkScope, SerializedCommand, CommandContext };
 export type {
+    DeepReadonly,
     NetworkAudience,
     SerializedNetworkComponent,
 } from "./network.component";

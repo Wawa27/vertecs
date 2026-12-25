@@ -2,6 +2,49 @@ import { expect } from "chai";
 import { Entity, NetworkTransform, Transform } from "../../src";
 
 describe("NetworkTransform", () => {
+    it("exposes the world revision including direct edits on ancestors", () => {
+        const network = new NetworkTransform();
+        const entity = new Entity({ components: [network] });
+        const transform = entity.getComponent(Transform)!;
+        const parent = new Transform();
+        transform.parent = parent;
+        const revision = transform.worldRevision;
+        expect(network.revision).to.equal(revision);
+        parent.position[0] = 2;
+        expect(network.revision).to.be.greaterThan(revision);
+        expect(network.revision).to.equal(transform.worldRevision);
+    });
+
+    it("keeps independent baselines and accumulates small moves against the published position", () => {
+        const network = new NetworkTransform();
+        const entity = new Entity({ components: [network] });
+        const transform = entity.getComponent(Transform)!;
+        const game = network.write();
+        expect(network.isDirty(game)).to.equal(false);
+        transform.position[0] = 0.06;
+        expect(network.isDirty(game)).to.equal(false);
+        expect(network.isDirty(game)).to.equal(false);
+        transform.position[0] = 0.12;
+        const editor = network.write();
+        expect(network.isDirty(editor)).to.equal(false);
+        expect(network.isDirty(game)).to.equal(true);
+        expect(network.isDirty(editor)).to.equal(false);
+        entity.removeComponent(Transform);
+        entity.addComponent(new Transform([3, 0, 0]));
+        expect(network.isDirty(editor)).to.equal(true);
+    });
+
+    it("rechecks a new snapshot even when the transform has not moved", () => {
+        const network = new NetworkTransform();
+        const entity = new Entity({ components: [network] });
+        const baseline = entity.getComponent(NetworkTransform)!.write();
+        expect(network.isDirty(baseline)).to.equal(false);
+        const replacement = network.write();
+        replacement.scale[0] = 2;
+        expect(network.isDirty(replacement)).to.equal(true);
+        expect(network.isDirty(baseline)).to.equal(false);
+    });
+
     it("replays unacknowledged movement after an authoritative correction", () => {
         const entity = new Entity();
         const networkTransform = new NetworkTransform();

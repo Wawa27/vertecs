@@ -5,7 +5,9 @@ import SerializedNetworkEntity from "../../src/network/SerializedNetworkEntity";
 import NetworkSnapshot, {
     CLIENT_READY,
 } from "../../src/network/NetworkSnapshot";
-import NetworkComponent from "../../src/network/network.component";
+import NetworkComponent, {
+    type DeepReadonly,
+} from "../../src/network/network.component";
 import ClientHandler from "../../src/network/server/ClientHandler";
 import ServerNetworkSystem from "../../src/network/server/ServerNetworkSystem";
 
@@ -51,7 +53,7 @@ class RevisionNetworkComponent extends NetworkComponent<{ value: number }> {
         return { value: this.value };
     }
 
-    public isDirty(lastData: { value: number }): boolean {
+    public isDirty(lastData: DeepReadonly<{ value: number }>): boolean {
         return this.value !== lastData.value;
     }
 

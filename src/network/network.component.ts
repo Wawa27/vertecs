@@ -2,6 +2,11 @@ import type { SerializedComponent } from "../io";
 import { SerializableComponent } from "../io";
 import { NetworkScope } from "./is-networked.component";
 
+/** Read-only view of a network snapshot, including nested objects and arrays. */
+export type DeepReadonly<T> = {
+    readonly [K in keyof T]: DeepReadonly<T[K]>;
+};
+
 /** Server-side recipients for a component, within the entity's relevance. */
 export type NetworkAudience = "public" | { readonly group: string };
 
@@ -25,7 +30,7 @@ export default abstract class NetworkComponent<
 > extends SerializableComponent<T> {
     protected $updateTimestamp: number;
 
-    #lastData?: T;
+    #lastData?: DeepReadonly<T>;
 
     #ownerId: string;
 
@@ -99,9 +104,10 @@ export default abstract class NetworkComponent<
     public abstract accept(data: T): boolean;
 
     /**
-     * Check for data synchronization, return true if the data is dirty and need to be sent over the networking
+     * Return whether this component has changed since the last snapshot.
+     * Treat lastData and its nested values as immutable. Supply a new snapshot for changes.
      */
-    public abstract isDirty(lastData: T): boolean;
+    public abstract isDirty(lastData: DeepReadonly<T>): boolean;
 
     /** Force the server to send the current value, even if it is unchanged. */
     public requestNetworkUpdate(): void {
@@ -137,7 +143,7 @@ export default abstract class NetworkComponent<
         this.#ownerId = value;
     }
 
-    public get lastData(): T | undefined {
+    public get lastData(): DeepReadonly<T> | undefined {
         return this.#lastData;
     }
 
@@ -147,6 +153,14 @@ export default abstract class NetworkComponent<
 
     public set updateTimestamp(value: number | undefined) {
         this.$updateTimestamp = value ?? -1;
+    }
+
+    /**
+     * Local change token for server replication. Equal revisions must imply
+     * unchanged data. Return undefined to check isDirty on every tick.
+     */
+    public get revision(): number | undefined {
+        return undefined;
     }
 
     public get networkUpdateRevision(): number {

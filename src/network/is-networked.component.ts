@@ -1,5 +1,5 @@
 import { Component, Entity } from "../core";
-import NetworkComponent from "./network.component";
+import NetworkComponent, { type DeepReadonly } from "./network.component";
 
 export type NetworkScope = "public" | "private";
 
@@ -41,7 +41,7 @@ export default class IsNetworked extends NetworkComponent<NetworkData> {
         };
     }
 
-    public isDirty(lastSnapshot: NetworkData): boolean {
+    public isDirty(lastSnapshot: DeepReadonly<NetworkData>): boolean {
         return (this.#parent?.id ?? "*") !== lastSnapshot.parentId;
     }
 

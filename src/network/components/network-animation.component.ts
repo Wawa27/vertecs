@@ -1,5 +1,5 @@
 import { Component } from "../../core";
-import { NetworkComponent } from "../index";
+import { NetworkComponent, type DeepReadonly } from "../index";
 import Animation from "../../utils/Animation";
 
 type AnimationData = {
@@ -21,7 +21,7 @@ export default class NetworkAnimation extends NetworkComponent<AnimationData> {
         return true;
     }
 
-    public isDirty(lastData: AnimationData): boolean {
+    public isDirty(lastData: DeepReadonly<AnimationData>): boolean {
         const animation = this.entity?.getComponent(Animation);
 
         return (
