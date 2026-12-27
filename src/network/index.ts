@@ -2,6 +2,7 @@ import ServerNetworkSystem from "./server/ServerNetworkSystem";
 import ServerNetworkReceiveSystem from "./server/ServerNetworkReceiveSystem";
 import AoiServerNetworkSystem from "./server/AoiServerNetworkSystem";
 import AoiClientHandler from "./server/AoiClientHandler";
+import ClientNetworkReceiveSystem from "./client/client-network-receive.system";
 import ClientNetworkSystem from "./client/ClientNetworkSystem";
 import NetworkComponent from "./network.component";
 import ClientHandler from "./server/ClientHandler";
@@ -35,6 +36,7 @@ export {
     ServerNetworkReceiveSystem,
     AoiServerNetworkSystem,
     AoiClientHandler,
+    ClientNetworkReceiveSystem,
     ClientNetworkSystem,
     NetworkComponent,
     ClientHandler,

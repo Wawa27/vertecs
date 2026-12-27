@@ -16,6 +16,7 @@ type VisibilityWindow = {
 
 type Target = {
     components: Entity["components"];
+    anchor?: Entity;
     transform?: Transform;
     rule?: (client: AoiClientHandler) => boolean;
     x?: number;
@@ -162,13 +163,19 @@ export default class AoiSystem extends System<[]> {
             const { components } = entity;
             let target = this.#targets.get(entity);
             if (!target || !sameComponents(target.components, components)) {
+                const anchor = this.network.relevanceAnchor(entity);
                 target = {
                     components: components.slice(),
-                    transform: entity.getComponent(Transform),
+                    anchor,
+                    transform: anchor?.getComponent(Transform),
                     rule: this.network.visibilityRule(entity),
                 };
                 this.#targets.set(entity, target);
                 changed.add(entity);
+            }
+            if (target.anchor !== entity) {
+                target.anchor ??= this.network.relevanceAnchor(entity);
+                target.transform = target.anchor?.getComponent(Transform);
             }
             const position = target.transform?.position;
             if (

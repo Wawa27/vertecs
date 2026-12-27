@@ -1,5 +1,6 @@
 import { expect } from "chai";
 import {
+    ClientNetworkReceiveSystem,
     ClientNetworkSystem,
     EcsManager,
     Entity,
@@ -215,7 +216,9 @@ describe("client snapshot revisions", () => {
             setup.revision = 1;
             setup.commands.push(new SetupCommand("client").serialize());
             webSocket.receive(setup);
-            system.loop([[isNetworked, networkTransform]], [entity]);
+            await manager.addSystem(new ClientNetworkReceiveSystem(system));
+            manager.findSystem(ClientNetworkReceiveSystem)!.loop([], []);
+            expect(webSocket.sent).to.deep.equal([CLIENT_READY]);
             webSocket.sent.length = 0;
 
             networkTransform.deserialize({

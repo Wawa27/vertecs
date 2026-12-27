@@ -53,6 +53,11 @@ export default class AoiServerNetworkSystem extends ServerNetworkSystem {
         if (this.#aoi === system) this.#aoi = undefined;
     }
 
+    /** Select a shared spatial anchor for replicas that must enter and leave together. */
+    public relevanceAnchor(entity: Entity): Entity | undefined {
+        return entity;
+    }
+
     /** Rules are cached until components change and evaluated every tick. */
     public visibilityRule(
         entity: Entity
