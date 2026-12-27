@@ -47,7 +47,8 @@ export default class ColliderDebugSystem extends System<Volume> {
     public constructor(
         private readonly scene: Scene,
         private readonly enabled: () => boolean,
-        private readonly color: (entity: Entity) => number = () => 0xff0000
+        private readonly color: (entity: Entity) => number = () => 0xff0000,
+        private readonly includes: (entity: Entity) => boolean = () => true
     ) {
         super([ColliderComponent, Transform]);
     }
@@ -70,10 +71,13 @@ export default class ColliderDebugSystem extends System<Volume> {
     protected onLoop(volumes: Volume[], entities: Entity[]): void {
         this.#group.visible = this.enabled();
         if (!this.#group.visible) return;
-        for (let i = 0; i < volumes.length; i++) {
-            const [collider, transform] = volumes[i];
-            const entity = entities[i];
+        volumes.forEach(([collider, transform], index) => {
+            const entity = entities[index];
             let outline = this.#outlines.get(entity);
+            if (!this.includes(entity)) {
+                if (outline) outline.mesh.visible = false;
+                return;
+            }
             if (outline && outline.shape !== collider.shape) {
                 this.#removeOutline(entity);
                 outline = undefined;
@@ -85,6 +89,7 @@ export default class ColliderDebugSystem extends System<Volume> {
                 );
                 this.#outlines.set(entity, outline);
             }
+            outline.mesh.visible = true;
             const revision = transform.worldRevision;
             if (outline.revision !== revision) {
                 outline.mesh.matrix
@@ -93,7 +98,7 @@ export default class ColliderDebugSystem extends System<Volume> {
                 outline.mesh.matrixWorldNeedsUpdate = true;
                 outline.revision = revision;
             }
-        }
+        });
     }
 
     #createOutline(shape: ColliderShape, color: number): Outline {

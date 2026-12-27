@@ -299,6 +299,40 @@ export default abstract class ClientNetworkSystem extends NetworkSystem {
         this.$clientSnapshot.commands.push(command.serialize());
     }
 
+    public processServerSnapshots(): void {
+        let appliedEntity = false;
+        for (;;) {
+            this.#applyingServerSnapshot ??= this.#takeNextServerSnapshot();
+            const applying = this.#applyingServerSnapshot;
+            if (!applying) return;
+
+            if (!applying.initialized) {
+                this.#acknowledgeClientRevision(applying.snapshot.ackRevision);
+                applying.snapshot.commands.forEach((serializedCommand) =>
+                    this.onCommand(serializedCommand)
+                );
+                applying.initialized = true;
+            }
+
+            while (applying.nextEntity < applying.entities.length) {
+                if (appliedEntity && this.shouldYieldServerWork()) return;
+                this.deserializeEntity(
+                    applying.entities[applying.nextEntity++]
+                );
+                appliedEntity = true;
+            }
+
+            if (applying.revision !== undefined) {
+                this.#pendingServerSnapshots.delete(applying.revision);
+                this.#lastAppliedServerRevision = applying.revision;
+                if (applying.revision === 1)
+                    this.#webSocket?.send(CLIENT_READY);
+            }
+            this.#applyingServerSnapshot = undefined;
+            if (appliedEntity && this.shouldYieldServerWork()) return;
+        }
+    }
+
     protected onSocketOpen(_socket: WebSocket): void {}
 
     protected consumeFrame(_data: string): boolean {
@@ -316,7 +350,7 @@ export default abstract class ClientNetworkSystem extends NetworkSystem {
         entities: Entity[],
         deltaTime: number
     ): void {
-        this.#applyServerWork();
+        this.processServerSnapshots();
 
         if (!this.#connected || this.#lastAppliedServerRevision === 0) return;
 
@@ -395,40 +429,6 @@ export default abstract class ClientNetworkSystem extends NetworkSystem {
         this.#lastAckedClientRevision = 0;
         this.#applyingServerSnapshot = undefined;
         if (hadSession) this.onDisconnect(code);
-    }
-
-    #applyServerWork(): void {
-        let appliedEntity = false;
-        for (;;) {
-            this.#applyingServerSnapshot ??= this.#takeNextServerSnapshot();
-            const applying = this.#applyingServerSnapshot;
-            if (!applying) return;
-
-            if (!applying.initialized) {
-                this.#acknowledgeClientRevision(applying.snapshot.ackRevision);
-                applying.snapshot.commands.forEach((serializedCommand) =>
-                    this.onCommand(serializedCommand)
-                );
-                applying.initialized = true;
-            }
-
-            while (applying.nextEntity < applying.entities.length) {
-                if (appliedEntity && this.shouldYieldServerWork()) return;
-                this.deserializeEntity(
-                    applying.entities[applying.nextEntity++]
-                );
-                appliedEntity = true;
-            }
-
-            if (applying.revision !== undefined) {
-                this.#pendingServerSnapshots.delete(applying.revision);
-                this.#lastAppliedServerRevision = applying.revision;
-                if (applying.revision === 1)
-                    this.#webSocket?.send(CLIENT_READY);
-            }
-            this.#applyingServerSnapshot = undefined;
-            if (appliedEntity && this.shouldYieldServerWork()) return;
-        }
     }
 
     #takeNextServerSnapshot(): ApplyingServerSnapshot | undefined {
